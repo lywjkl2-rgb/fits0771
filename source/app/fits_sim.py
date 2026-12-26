@@ -1677,7 +1677,7 @@ def update_objectives(pl, obj, obst, goal, won, over):
         elif j == 1:
             s = 1 if pl[P_COMBO] >= obj[1] else (2 if over else 0)
         elif j == 2:
-            s = 1 if pl[P_X] == goal[0] and pl[P_Y] == goal[1] else (2 if over or pl[P_TURN] > obj[2] else 0)
+            s = 1 if pl[P_X] == goal[0] and pl[P_Y] == goal[1] or won and pl[P_TURN] <= obj[2] else (2 if over or pl[P_TURN] > obj[2] else 0)      # 턴 제한 안에 이기면 줍지 않아도 달성한다 (게임 코드)
         elif j == 3:
             s = 2 if pl[P_HHP] <= 0 else (1 if won else (2 if over else 0))
         elif j == 4:

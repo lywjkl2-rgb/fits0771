@@ -13,6 +13,12 @@ STATUS = {"RetainEnergy": F.S_KEEPEN, "RetainBlock": F.S_KEEPBLK, "RetainCombo":
 OBJ_STATE = {"Active": 0, "Completed": 1, "Complete": 1, "Failed": 2}
 
 
+def shots_left(enemy):
+    """이번 턴에 남은 자동 공격 횟수. auto_attacks_left는 남았는지만(1 또는 0) 알려 주므로, 몇 번인지는 상태의 uses에서 읽는다 (소총수는 턴마다 3번)"""
+    uses = [s["uses"] for s in enemy.get("statuses") or [] if s["type"] == "AutoAttack"]
+    return max(uses) if uses and enemy.get("auto_attacks_left") else enemy.get("auto_attacks_left", 0)
+
+
 class Observer:
     """encode(state) -> (obs, mask), decode(action) -> 게임 명령. 표에 없는 카드와 적은 unknown에 모은다."""
 
@@ -68,7 +74,7 @@ class Observer:
                 r[F.N_DM] = 100
                 if F.EX[t, F.X_CNT]: r[F.N_DM] = min((80, 100, 120, 125, 150, 200), key=lambda m: abs(e["max_hp"] - ET[t, F.E_HP] * m / 100))      # 반격 피해의 배율은 최대 체력으로 짐작한다
                 r[F.N_BOOST] = d - F.enemy_damage(r) // F.EH[t] if d is not None else 0
-                r[F.N_ARMED] = int(e["attack_active"]); r[F.N_AUTO] = e.get("auto_attacks_left", 0); r[F.N_INTENT] = {"summon": 1, "done": 2, "support": 3}.get(e.get("intent"), 0)
+                r[F.N_ARMED] = int(e["attack_active"]); r[F.N_AUTO] = shots_left(e); r[F.N_INTENT] = {"summon": 1, "done": 2, "support": 3}.get(e.get("intent"), 0)
                 if d is None and F.EX[t, F.X_ALT] and r[F.N_INTENT] == 0: r[F.N_INTENT] = 3      # 공격 대신 다른 행동을 하는 턴에는 피해 값이 없다 (실제 기록)
                 r[F.N_DOWN] = int(bool(e.get("downed"))); r[F.N_BLEED] = e.get("bleeding") or 0
                 r[F.N_DOT] = e.get("damage_per_turn", 0); r[F.N_VULN] = e.get("vulnerable", 0)
