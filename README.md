@@ -4,7 +4,7 @@ Fights in Tight Spaces를 AI가 플레이하게 하는 비공식 모드입니다
 
 ## 설치와 업데이트
 
-준비물: Steam판 게임, BepInEx 6 (IL2CPP), Python 3 (`numpy`, `numba`, `torch`, `gymnasium`)
+준비물: Steam판 게임, BepInEx 6 (IL2CPP), Python 3.10 이상 (`numpy`, `torch`, `gymnasium`). `numba`는 업데이트 파일이 설치합니다.
 
 1. `FITS_update.bat`을 바탕 화면의 `FITS` 폴더에 둡니다.
 2. 게임을 끄고 이 파일을 엽니다. 새 버전이 있으면 내려받아 설치합니다.

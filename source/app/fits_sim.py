@@ -14,7 +14,9 @@ try:
     with open(fits_data.__file__, "rb") as _f:
         numba.config.CACHE_DIR = os.path.join(tempfile.gettempdir(), "fits_v3_" + hashlib.md5(_f.read()).hexdigest()[:12])
     from numba import njit
-except ImportError:                      # 실게임 추론은 numba 없이도 된다 (학습에는 필요)
+    NO_NUMBA = ""
+except ImportError as _error:            # numba 없이도 플레이는 된다. 학습과 미리 두어 보기는 너무 느려서 할 수 없다
+    NO_NUMBA = str(_error) or "numba가 없습니다"
     def njit(*a, **k):
         return a[0] if a and callable(a[0]) else (lambda f: f)
 from fits_data import CARD_FIELDS, CARDS, ENEMY_FIELDS, ENEMIES, ENEMY_HITS, ENEMY_MORE_FIELDS, ENEMY_MORE, MINIBOSSES, SCENARIOS, LEVELS
@@ -975,7 +977,7 @@ def legal_target(pl, en, grid, rules, c, dx, dy, dist):
             return i >= 0
         if not line or m > CT[c, C_RANGE] or m < CT[c, C_MINR]:
             return False
-        sx, sy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
+        sx, sy = int(dx > 0) - int(dx < 0), int(dy > 0) - int(dy < 0)      # numpy의 참/거짓은 numba 없이는 서로 뺄 수 없다
         d = face_towards(0, 0, dx, dy, 0)
         if CT[c, C_AREA] == 2:             # 앞 가로 세 칸: 가운데가 비어도 옆에 적이 있으면 쓸 수 있다
             if not row_has_enemy(en, x, y, d):

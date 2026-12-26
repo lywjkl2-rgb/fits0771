@@ -44,7 +44,7 @@ namespace FITS_RLBridge
         public Ability Ability;
     }
 
-    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.8.5")]
+    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.8.6")]
     public class Plugin : BasePlugin
     {
         internal static ManualLogSource Logger;
@@ -70,7 +70,7 @@ namespace FITS_RLBridge
         public override void Load()
         {
             Logger = Log;
-            Logger.LogInfo("FITS RL Bridge v0.8.5 loading...");
+            Logger.LogInfo("FITS RL Bridge v0.8.6 loading...");
 
             var harmony = new Harmony("com.fits.rlbridge");
             harmony.PatchAll(typeof(BoardSystemPatch));
@@ -87,7 +87,7 @@ namespace FITS_RLBridge
             catch (Exception ex) { Logger.LogWarning($"Objective hooks unavailable: {ex.Message}"); }
 
             StartHttpServer();
-            Logger.LogInfo("FITS RL Bridge v0.8.5 ready on http://127.0.0.1:8765/");
+            Logger.LogInfo("FITS RL Bridge v0.8.6 ready on http://127.0.0.1:8765/");
         }
 
         private static void StartHttpServer()

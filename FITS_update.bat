@@ -3,13 +3,14 @@
 import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request, zipfile
 
 # 새 버전을 알려 주는 파일(latest.json)의 주소. 비어 있으면 이 PC의 폴더에서만 찾는다.
-# latest.json: {"FITS_RLBridge": {"version": "0.8.5", "url": "https://...zip", "sha256": "..."}}
+# latest.json: {"FITS_RLBridge": {"version": "0.8.6", "url": "https://...zip", "sha256": "..."}}
 LATEST_URL = "https://raw.githubusercontent.com/lywjkl2-rgb/fits0771/main/latest.json"
 
 GAME = r"C:\Program Files (x86)\Steam\steamapps\common\Fights in Tight Spaces"
 FITS = os.path.join(os.path.expanduser("~"), "Desktop", "FITS")
 NAMES = ("FITS_RLBridge", "FITS_Korean")
 MANIFEST = "fits_package.json"
+NUMBA = "numba==0.68.1"
 
 
 def number(version):
@@ -175,6 +176,33 @@ def clean_up():
             print("게임과 함께 뜨던 BepInEx 검은 창을 껐습니다. (기록 파일은 그대로 남습니다)")
 
 
+def has_numba():
+    return subprocess.run([sys.executable, "-c", "import numba"], capture_output=True).returncode == 0
+
+
+def prepare_ai(changed):
+    """AI가 빠르게 계산하는 데 쓰는 numba를 설치하고, 새로 설치한 것이 있으면 AI가 돌아가는지 시험한다."""
+    app = os.path.join(FITS, "FITS_RLBridge")
+    if not os.path.exists(os.path.join(app, "fits_check.py")):
+        return
+    if not has_numba():
+        print("AI가 빠르게 계산하는 데 필요한 numba를 설치하는 중... (몇 분 걸릴 수 있습니다)")
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-input", "--disable-pip-version-check",
+                        "--only-binary=:all:", NUMBA])
+        if has_numba():
+            print("  설치했습니다.")
+            changed = True
+        else:
+            print("  [알림] numba를 설치하지 못했습니다. AI는 움직이지만 승률이 조금 낮습니다. 이 화면을 캡처해서 보내 주세요.")
+    if changed:
+        print("AI가 돌아가는지 시험하는 중... (처음에는 1~3분 걸립니다. 창을 닫지 마세요)")
+        test = subprocess.run([sys.executable, "-X", "utf8", "fits_check.py"], cwd=app, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        lines = test.stdout.decode("utf-8", "replace").strip().splitlines()
+        print("  " + "\n  ".join(lines[-1:] if test.returncode == 0 else lines[-12:]))
+        if test.returncode:
+            print("  [문제] AI가 돌아가지 않습니다. 이 화면을 캡처해서 보내 주세요.")
+
+
 def main():
     if not os.path.isdir(os.path.join(GAME, "BepInEx", "core")):
         raise ValueError(f"게임 폴더에서 BepInEx를 찾지 못했습니다: {GAME}")
@@ -204,6 +232,7 @@ def main():
             json.dump(have, f)
         print(f"  설치했습니다. (파일 {len(files)}개)")
         changed = True
+    prepare_ai(changed)
     print()
     print("끝났습니다. 이제 게임을 켜세요." if changed else "이미 최신 버전입니다.")
     for name in NAMES:

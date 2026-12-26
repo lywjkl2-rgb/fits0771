@@ -415,6 +415,9 @@ def main():
     if not args.check and not os.path.exists(MODEL_PATH):
         raise SystemExit(f"{MODEL_PATH}가 없습니다. Colab에서 받은 모델을 이 폴더에 넣거나 run_v3_check.bat으로 모드만 확인해 주세요.")
 
+    if fits_sim.NO_NUMBA and not args.check and not args.no_search:
+        print(f"[알림] numba를 쓸 수 없어 미리 두어 보지 않고 플레이합니다. 승률이 조금 낮습니다. FITS_update.bat을 열면 설치합니다. ({fits_sim.NO_NUMBA})", flush=True)
+        args.no_search = True
     policy = CheckPolicy() if args.check else ModelPolicy(MODEL_PATH, search=not args.no_search)
     if getattr(policy, "search", None):
         print("미리 두어 볼 준비를 합니다. 처음 한 번은 1~2분 걸릴 수 있습니다.", flush=True)
