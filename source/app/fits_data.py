@@ -859,7 +859,10 @@ ENEMIES = [('enemy_melee', 25, 20, 0, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 
  ('gangster_player', 35, 0, 0, 12, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0), ('gangster_shotgun', 42, 9, 0, 14, 1, 0, 1, 1, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0),
  ('gangster_hatchet', 38, 12, 0, 10, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0), ('gangster_boss', 120, 7, 0, 20, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 1),
  ('gangster_assassin', 72, 50, 0, 20, 2, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0), ('gangster_rifle', 50, 1, 1, 8, 10, 0, 0, 3, 0, 0, 0, 3, 0, 2, 1, 1, 0, 0, 0),
- ('gangster_support', 52, 0, 1, 0, 1, 0, 0, 3, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0), ('enemy_push_spawned', 30, 10, 0, 4, 1, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0)]
+ ('gangster_support', 52, 0, 1, 0, 1, 0, 0, 3, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0), ('enemy_push_spawned', 30, 10, 0, 4, 1, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0),
+ ('renegade_agent', 240, 25, 0, 25, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 2, 0, 0, 0), ('renegade_grunt_ranged', 35, 0, 1, 16, 12, 0, 0, 3, 0, 6, 0, 0, 0, 1, 0, 0, 0, 0, 0),
+ ('renegade_grunt_stun', 35, 15, 0, 14, 1, 0, 0, 0, 0, 6, 0, 0, 0, 2, 1, 0, 0, 0, 0), ('renegade_big_guy', 90, 20, 0, 20, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 1),
+ ('renegade_sonic_ninja', 65, 20, 0, 12, 3, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0)]
 
 # 여러 번 때리는 적. 표의 dmg는 합계이다
 ENEMY_HITS = {'prison_chef': 3, 'ninja_mystical_tonfa': 2, 'ninja_drunken_master': 5}
@@ -867,24 +870,28 @@ ENEMY_HITS = {'prison_chef': 3, 'ninja_mystical_tonfa': 2, 'ninja_drunken_master
 # 적의 특수 능력. 없는 적은 모두 0
 # step 내가 움직이면 한 칸 다가옴, front 앞에서 때리면 무효, bleed 맞으면 출혈, cnt/cnt_push/cnt_bleed 붙어서 때리면 반격, nopush 밀리지 않음,
 # thorn 때리면 받는 피해, block_first/block_add 턴이 바뀌어도 남는 방어도(처음/턴마다), boost_all 매 턴 모든 적의 피해 증가, gain 맞을 때마다 피해 증가,
-# alt 4턴에 한 번 공격 대신 (1 콤보 -3, 2 모두 8 회복, 3 분신, 4 매 턴 방해나 증원), util 4턴 주기의 추가 효과 (1 다른 적 피해 +3, 2 내 피해 -2, 3 방어/회복/피해 증가), dodge 매 턴 첫 공격의 피해를 피함, pierce 방어도를 무시하는 공격
-ENEMY_MORE_FIELDS = ['id', 'step', 'front', 'bleed', 'cnt', 'cnt_push', 'cnt_bleed', 'nopush', 'thorn', 'block_first', 'block_add', 'boost_all', 'gain', 'alt', 'util', 'dodge', 'pierce']
+# alt 4턴에 한 번 공격 대신 (1 콤보 -3, 2 모두 8 회복, 3 분신, 4 매 턴 방해나 증원), util 4턴 주기의 추가 효과 (1 다른 적 피해 +3, 2 내 피해 -2, 3 방어/회복/피해 증가), dodge 매 턴 첫 공격의 피해를 피함, pierce 방어도를 무시하는 공격,
+# eloss 맞으면 다음 턴 기력 감소. alt 5 renegade_agent의 4턴 주기 (공격, 모두 밀기, 부하, 3연타), 6 3턴마다 부상 카드. util 4 요원의 방어/회피/반격, 5 나온 턴에만 자동 공격 1회
+ENEMY_MORE_FIELDS = ['id', 'step', 'front', 'bleed', 'cnt', 'cnt_push', 'cnt_bleed', 'nopush', 'thorn', 'block_first', 'block_add', 'boost_all', 'gain', 'alt', 'util', 'dodge', 'pierce',
+ 'eloss']
 
-ENEMY_MORE = [('prison_guard_shield', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('prisoner_doctor', 1, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0),
- ('prisoner_counter', 0, 0, 0, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('prison_chef', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0),
- ('ninja_sword', 0, 0, 2, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('ninja_armoured', 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0),
- ('ninja_armoured_sword', 0, 0, 2, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0), ('ninja_mystical_tonfa', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
- ('prisoner_shiv', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1), ('ninja_boss', 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0),
- ('ninja_chonk', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0), ('ninja_master', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0),
- ('ninja_drunken_master', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 0), ('gangster_melee', 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
- ('gangster_melee_weapon', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0), ('gangster_hatchet', 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
- ('gangster_player', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0), ('gangster_boss', 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0),
- ('gangster_assassin', 0, 0, 4, 20, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('gangster_rifle', 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0),
- ('gangster_support', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0)]
+ENEMY_MORE = [('prison_guard_shield', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('prisoner_doctor', 1, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0),
+ ('prisoner_counter', 0, 0, 0, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('prison_chef', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0),
+ ('ninja_sword', 0, 0, 2, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('ninja_armoured', 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0),
+ ('ninja_armoured_sword', 0, 0, 2, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0), ('ninja_mystical_tonfa', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+ ('prisoner_shiv', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0), ('ninja_boss', 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+ ('ninja_chonk', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0), ('ninja_master', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0),
+ ('ninja_drunken_master', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 0, 0), ('gangster_melee', 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+ ('gangster_melee_weapon', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0), ('gangster_hatchet', 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+ ('gangster_player', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0), ('gangster_boss', 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+ ('gangster_assassin', 0, 0, 4, 20, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('gangster_rifle', 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0),
+ ('gangster_support', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0), ('renegade_agent', 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 5, 4, 0, 0, 0),
+ ('renegade_grunt_ranged', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), ('renegade_grunt_stun', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+ ('renegade_big_guy', 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0), ('renegade_sonic_ninja', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0)]
 
-# act: 0 바이커 1 감옥 2 닌자 3 갱스터
+# act: 0 바이커 1 감옥 2 닌자 3 갱스터 4 마지막 구역. deal: 요원에게 이만큼 피해를 주면 승리
 MINIBOSSES = [['biker_welder', 'biker_shotgun', 'enemy_sweep'], ['prison_chef', 'prisoner_counter', 'prisoner_doctor'], ['ninja_chonk', 'ninja_master', 'ninja_drunken_master'],
- ['gangster_rifle', 'gangster_assassin', 'gangster_support']]
+ ['gangster_rifle', 'gangster_assassin', 'gangster_support'], ['renegade_big_guy', 'renegade_sonic_ninja', 'renegade_big_guy']]
 
 SCENARIOS = [{'id': 'scenario_0_0',
   'max': 2,
@@ -1584,7 +1591,51 @@ SCENARIOS = [{'id': 'scenario_0_0',
   'rand': [],
   'obj': {'turn': 12},
   'boss': 1,
-  'levels': ['Sun_Deck', 'Sun_Deck Variation 2', 'Sun_Deck Variation 3']}]
+  'levels': ['Sun_Deck', 'Sun_Deck Variation 2', 'Sun_Deck Variation 3']},
+ {'id': 'final_0',
+  'act': 4,
+  'level': 0,
+  'max': 0,
+  'fixed': [('renegade_agent', 1.0, 1.0, 1.0), ('renegade_grunt_ranged', 1.0, 1.0, 1.0), ('renegade_grunt_stun', 1.0, 1.0, 1.0)],
+  'nrand': 0,
+  'rand': [('renegade_grunt_ranged', 1.0, 1.0, 1.0, 1.0), ('renegade_grunt_stun', 1.0, 1.0, 1.0, 1.0)],
+  'obj': {},
+  'boss': 0,
+  'levels': ['Test_Plane', 'Test_Plane_2'],
+  'deal': 45},
+ {'id': 'final_1',
+  'act': 4,
+  'level': 1,
+  'max': 0,
+  'fixed': [('MINIBOSS_A', 1.0, 1.0, 1.0), ('renegade_agent', 1.0, 1.0, 1.0)],
+  'nrand': 1,
+  'rand': [('renegade_grunt_ranged', 1.0, 1.0, 1.0, 1.0), ('renegade_grunt_stun', 1.0, 1.0, 1.0, 1.0)],
+  'obj': {},
+  'boss': 0,
+  'levels': ['Test_Cargo_1', 'Test_Cargo_2', 'Test_Cargo_3', 'Test_Control_Room_1', 'Test_Control_Room_2', 'Test_Control_Room_3'],
+  'deal': 45},
+ {'id': 'final_2',
+  'act': 4,
+  'level': 2,
+  'max': 0,
+  'fixed': [('MINIBOSS_B', 1.0, 1.0, 1.0), ('renegade_agent', 1.0, 1.0, 1.0)],
+  'nrand': 1,
+  'rand': [('renegade_grunt_ranged', 1.0, 1.0, 1.0, 1.0), ('renegade_grunt_stun', 1.0, 1.0, 1.0, 1.0)],
+  'obj': {},
+  'boss': 0,
+  'levels': ['Test_Cargo_1', 'Test_Cargo_2', 'Test_Cargo_3', 'Test_Control_Room_1', 'Test_Control_Room_2', 'Test_Control_Room_3'],
+  'deal': 45},
+ {'id': 'final_3',
+  'act': 4,
+  'level': 3,
+  'max': 0,
+  'fixed': [('renegade_agent', 1.0, 1.0, 1.0), ('MINIBOSS_A', 1.0, 1.0, 1.0), ('MINIBOSS_B', 1.0, 1.0, 1.0)],
+  'nrand': 1,
+  'rand': [('renegade_grunt_ranged', 1.0, 1.0, 1.0, 1.0), ('renegade_grunt_stun', 1.0, 1.0, 1.0, 1.0)],
+  'obj': {},
+  'boss': 0,
+  'levels': ['Test_Cargo_1', 'Test_Cargo_2', 'Test_Cargo_3', 'Test_Control_Room_1', 'Test_Control_Room_2', 'Test_Control_Room_3'],
+  'deal': 0}]
 
 LEVELS = {'AlleyWay': (3, 3, ['#v######', '#..##..#', '#s.pp.ov', '#s.pp.ov', '#......#', '########']),
  'AlleyWay_Var1': (3, 3, ['########', '#.....o#', '#s.pp.##', '#s.pp.##', '#.....o#', '########']),
@@ -1661,5 +1712,13 @@ LEVELS = {'AlleyWay': (3, 3, ['#v######', '#..##..#', '#s.pp.ov', '#s.pp.ov', '#
  'Sun_Deck Variation 3': (4, 3, ['VVVVVVVV', 'VnhhhhhV', 'V....ohV', 'V.pph.oV', 'Vspppp.V', 'Vss....V', '####v###']),
  'Casino': (4, 3, ['########', '#.....s#', 'v..ppp.#', '#o...p.#', '#Vhh.p.#', '#hhh...#', '#hhho..#', '#####v##']),
  'Casino Variation 2': (4, 3, ['######v##', '####....#', 'v....pps#', '#o...p..#', '#Vhh.p.##', '#hhh.p.##', '#hhho..##', '#########']),
- 'Casino Variation 3': (4, 3, ['#########', '####..o.#', 'v...p...#', '#o.pphh.#', '#Vhpp...#', '#hh.phh.#', '#hh.s...#', '#########'])}
+ 'Casino Variation 3': (4, 3, ['#########', '####..o.#', 'v...p...#', '#o.pphh.#', '#Vhpp...#', '#hh.phh.#', '#hh.s...#', '#########']),
+ 'Test_Plane': (4, 3, ['hhhhhh', 'vn..nv', 'vn..nv', 'vnppnv', 'vnppnv', 'vn..nv', 'vn..nv', '######']),
+ 'Test_Plane_2': (4, 3, ['vvvvvv', 'vvnnnv', 'vvn.nv', 'vvn.nv', 'vvnpnv', 'vvnpnv', 'vvn.nv', 'vvn.nv', 'hhhhhh']),
+ 'Test_Cargo_1': (4, 3, ['########', '#......#', '#.p..p.#', '#..hh..#', '#..hh..#', '#.p..p.#', '#......#', '########']),
+ 'Test_Cargo_2': (4, 3, ['########', 'v###...#', 'vn.....#', 'vn.pp..#', 'vn.pp..#', 'vn.....#', 'vn..####', '########']),
+ 'Test_Cargo_3': (4, 3, ['########', 'vnss.###', 'vnpp.###', 'vnpp...#', 'vn.h...#', 'vn.h..o#', 'vn...oo#', '########']),
+ 'Test_Control_Room_1': (4, 3, ['########', '########', '##....##', 'vn.pp.nv', 'vn.pp.nv', '##....##', '########', '########']),
+ 'Test_Control_Room_2': (4, 3, ['########', '#hh..###', '#h....n#', '#..pp.nv', '#..pp.nv', '#h....n#', '#hh..###', '########']),
+ 'Test_Control_Room_3': (4, 3, ['########', 'vh..####', '#h.....#', '#h.pp.nv', '#h.pp.nv', '#h.....#', '#h..####', '########'])}
 

@@ -284,6 +284,8 @@ class Player:
         env = self.env
         env.reset()
         st = env._last_state
+        if st.get("status") == "in_combat" and st.get("busy"):      # 첫 턴에 적이 아직 자리를 옮기는 중이다 (실제 기록 4번)
+            st = env._last_state = env._wait_until_settled()
         if st.get("status") != "in_combat":
             return {"outcome": "no_fight"}
         missing = [k for k in REQUIRED if st.get(k) is None]

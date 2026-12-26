@@ -27,7 +27,7 @@ SPEC_VERSION = "3.3"
 GS = 14          # 보드를 담는 칸 수. 게임 좌표 (x, y)는 (x+1, y+1)에 놓인다
 MAX_E = 8        # 추적하는 적 수
 HAND = 10        # 관측/행동에 쓰는 손패 칸 수
-PILE = 128       # 싸우는 동안 늘어나는 카드까지 담는다. 48칸으로는 오래 끄는 전투에서 넘쳐 프로그램이 멈췄다
+PILE = 128       # 더미마다의 칸 수. 카드를 복사하는 카드 때문에 긴 전투에서는 48장을 넘는다
 OFFS = np.array([(dx, dy) for dy in range(-3, 4) for dx in range(-3, 4) if abs(dx) + abs(dy) <= 3]
                 + [(dx * r, dy * r) for r in (4, 5) for dx, dy in ((0, 1), (1, 0), (0, -1), (-1, 0))], np.int32)
 NT = len(OFFS)                       # 33: 플레이어 기준 상대 칸. 앞 25개는 3칸 이내, 뒤 8개는 직선 4~5칸 (원거리 카드용)
@@ -56,11 +56,13 @@ ET = np.array([e[1:] for e in ENEMIES], np.int32)
 assert [C[n] for n in CARD_FIELDS[1:]] == list(range(len(C))) and len(E) == 19
 _more = {r[0]: r[1:] for r in ENEMY_MORE}
 EX = np.array([_more.get(e[0], (0,) * (len(ENEMY_MORE_FIELDS) - 1)) for e in ENEMIES], np.int32)      # 특수 능력 (fits_data의 설명 참고)
-(X_STEP, X_FRONT, X_BLEED, X_CNT, X_CPUSH, X_CBLEED, X_NOPUSH, X_THORN, X_BLK1, X_BLKADD, X_BALL, X_GAIN, X_ALT, X_UTIL, X_DODGE, X_PIERCE) = range(len(ENEMY_MORE_FIELDS) - 1)
+(X_STEP, X_FRONT, X_BLEED, X_CNT, X_CPUSH, X_CBLEED, X_NOPUSH, X_THORN, X_BLK1, X_BLKADD, X_BALL, X_GAIN, X_ALT, X_UTIL, X_DODGE, X_PIERCE, X_ELOSS) = range(len(ENEMY_MORE_FIELDS) - 1)
 EH = np.array([ENEMY_HITS.get(e[0], 1) for e in ENEMIES], np.int32)      # 한 번의 공격에서 때리는 횟수. 표의 dmg는 합계
 DUPLICATE, BACKUP = ENEMY_ID["ninja_master_duplicate"], ENEMY_ID["enemy_push_spawned"]
 INJ0 = CARD_ID["injury"]
+THROW, THROW_UP = (next(i for i, c in enumerate(CARDS) if c[0] == n) for n in ('throw', 'throw_upgrade'))
 PBOSS, BBOSS = ENEMY_ID['prisoner_boss'], ENEMY_ID['biker_boss']
+AGENT, GRUNT_R, GRUNT_S = (ENEMY_ID[n] for n in ('renegade_agent', 'renegade_grunt_ranged', 'renegade_grunt_stun'))
 MINOR, ARM, LEG, WINDED, HEMO = (CARD_ID[n] for n in ("minor_injury", "arm_injury", "leg_injury", "injury_winded", "injury_damage"))
 MELEE_ID = ENEMY_ID["enemy_melee"]
 JAB, JABU, FORCE, SLOWB = (CARD_ID[n] for n in ("jab_temporary", "jab_temporary_upgrade", "force_act", "slow_bleed"))
@@ -79,15 +81,16 @@ ENH = {"strength": (H_DMG, 2), "resilience": (H_BLK, 3), "peripheral_vision": (H
        "momentum_mastery": (H_EN, 2), "distraction": (H_TAKE, -3), "extra_block": (H_XBLK, 25), "twitchy": (H_MINC, 1), "increasing_strength": (H_RISE, 2),
        "bonus_combo": (H_CRISE, 6), "damage_every_turn": (H_LOSE, 3), "crank": (H_CRANK, 1), "bonus_move": (H_FREE, 1),
        "fractured_leg": (H_LEG, 1), "broken_rib": (H_RIB, 1), "fractured_arm": (H_DMG, -1), "bleeding": (H_LOSE, 1)}
-NP = P_H + NH
+P_DEAL = P_H + NH      # 요원에게 이만큼 피해를 주면 이긴다 (마지막 구역). 0이면 없음
+NP = P_DEAL + 1
 (S_KEEPEN, S_KEEPBLK, S_KEEPCOMBO, S_NOPUSH, S_MAXEN, S_UNCAP, S_MULT, S_FREE, S_DUP, S_RISE, S_COLL, S_NEED, S_BLEEDALL, S_BLEEDONE,
  S_KEEPDMG, S_ONDISC, S_ENHIT) = range(1, NST)
 # 적 필드. DM은 피해 배율(%), BOOST는 추가 피해
 # INTENT: 0 공격, 1 소환, 2 이미 공격함(도발), 3 공격 대신 다른 행동 (X_ALT)
 (N_ON, N_T, N_X, N_Y, N_F, N_HP, N_MHP, N_BLK, N_DM, N_BOOST, N_STUN, N_ARMED, N_AUTO, N_INTENT, N_AGE, N_ORD,
- N_DOWN, N_BLEED, N_DOT, N_VULN, N_HIT, N_BM, N_DODGE, N_ISO) = range(24)      # HIT: 이번 카드에 맞음 (반격용), BM: 방어도 배율(%), 0이면 100
+ N_DOWN, N_BLEED, N_DOT, N_VULN, N_HIT, N_BM, N_DODGE, N_ISO, N_CNTR) = range(25)      # HIT: 이번 카드에 맞음 (반격용), BM: 방어도 배율(%), 0이면 100
 # DODGE: 1 다음 공격의 피해를 피함, -1 이번 카드를 피하는 중. ISO: 마지막까지 살려 둘 정보원
-NE = 24
+NE = 25       # CNTR: 이번 턴에만 하는 반격의 피해 (renegade_agent)
 # 목표: 0 턴 제한, 1 콤보, 2 목표 칸, 3 인질, 4 피격 제한, 5 적끼리 처치, 6 추락 처치, 7 정보원을 마지막에 (값은 등장 순번).  값 -1은 없음
 NO = 8
 OBJ_KEYS = ["turn", "combo", "collect", "hostage", "nodmg", "infight", "void", "isolate"]
@@ -365,6 +368,7 @@ def enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf):
                     extra += 2
             blocked = pl[P_BLK] > 0
             hurt_player(pl, dmg + extra + EH[t] * pl[P_H + H_TAKE], EX[t, X_PIERCE] == 1)
+            pl[P_ENEXT] -= EX[t, X_ELOSS]
             if pl[P_BLK] == 0: pl[P_BLEED] += EX[t, X_BLEED]      # 방어도가 남지 않으면 출혈 (실제 기록)
             if ET[t, E_INJ] and not blocked and nc[0] < PILE:
                 disc[nc[0]] = INJ0 + np.random.randint(0, 6); nc[0] += 1
@@ -611,7 +615,7 @@ def enemy_move(pl, en, grid, rules, i, dist, dist2, buf, r):
 @njit(cache=True)
 def shuffle_disc(draw, nd, disc, nc):
     for k in range(nc[0]):
-        draw[nd[0]] = disc[k]; nd[0] += 1
+        if nd[0] < PILE: draw[nd[0]] = disc[k]; nd[0] += 1
     nc[0] = 0
 
 
@@ -723,6 +727,7 @@ def place_marks(pl, en, grid, nospawn, queue, qn, marks, cap):
     for m in range(MAX_E):
         n += marks[m, 0]
     while n < cap and qn[0] < qn[1]:
+        if pl[P_DEAL] == 0 and qn[0] == 3 and pl[P_TURN] < 2 and queue[0, 0] == AGENT: break      # 마지막 전투의 두 번째 작은 보스는 4턴부터
         if not free_tile(pl, en, grid, nospawn, marks, 1, out):
             break
         for m in range(MAX_E):
@@ -744,13 +749,37 @@ def mark_summon(pl, en, grid, nospawn, marks, t):
 
 
 @njit(cache=True)
-def support_action(pl, en, grid, nospawn, marks, i):
+def push_all(pl, en, grid, i):
+    """거리와 상관없이 모두 요원이 보는 쪽으로 한 칸 밀린다. 막히면 그대로 있고 다치지 않는다.
+    대상은 게임 코드, 방향은 [추정] (실제 기록 한 번과 모든 적의 자리와 피해가 맞는 유일한 규칙)"""
+    d = en[i, N_F]
+    nx, ny = pl[P_X] + DX[d], pl[P_Y] + DY[d]
+    if grid[ny, nx] == VOID: pl[P_HP] = 0
+    elif grid[ny, nx] == FLOOR and not occupied(pl, en, nx, ny) and pl[P_ST + S_NOPUSH] == 0: pl[P_X] = nx; pl[P_Y] = ny
+    for j in range(MAX_E):
+        e = en[j]
+        if j == i or not e[N_ON] or e[N_STUN] or e[N_DOWN] or EX[e[N_T], X_NOPUSH]: continue
+        nx, ny = e[N_X] + DX[d], e[N_Y] + DY[d]
+        if grid[ny, nx] == VOID: e[N_ON] = 0; e[N_HP] = 0; pl[P_VK] += 1; pl[P_FF] += 1
+        elif grid[ny, nx] == FLOOR and not occupied(pl, en, nx, ny): shift_enemy(pl, e, nx, ny)
+    for j in range(MAX_E):       # 따라 도는 적은 밀린 뒤에도 나를 본다
+        e = en[j]
+        if e[N_ON] and j != i and ET[e[N_T], E_TRACK] and e[N_STUN] == 0 and e[N_DOWN] == 0:
+            dx, dy = pl[P_X] - e[N_X], pl[P_Y] - e[N_Y]
+            if dx * dy == 0 and abs(dx) + abs(dy) <= ET[e[N_T], E_RANGE]: e[N_F] = face_towards(e[N_X], e[N_Y], pl[P_X], pl[P_Y], e[N_F])
+
+
+@njit(cache=True)
+def support_action(pl, en, grid, nospawn, marks, disc, nc, i):
     """공격 대신 하는 행동 (X_ALT)"""
     k = EX[en[i, N_T], X_ALT]
     if k == 1: pl[P_COMBO] = combo_cap(pl, pl[P_COMBO] - 3)          # prisoner_doctor (실제 기록)
     elif k == 2:                                              # prison_chef
         for j in range(MAX_E):
             if en[j, N_ON]: en[j, N_HP] = min(en[j, N_MHP], en[j, N_HP] + 8)
+    elif k == 5: push_all(pl, en, grid, i)                    # renegade_agent
+    elif k == 6:                                              # renegade_sonic_ninja: 부상 카드 한 장
+        if nc[0] < PILE: disc[nc[0]] = INJ0 + np.random.randint(0, 6); nc[0] += 1
     elif k == 3: mark_summon(pl, en, grid, nospawn, marks, DUPLICATE)
     elif k == 4:                                              # gangster_support
         r = np.random.randint(0, 4)
@@ -840,13 +869,24 @@ def begin_turn(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, move, order, d
         if ET[t, E_BOOST] and e[N_AGE] > 0:
             e[N_BOOST] += 1
         e[N_ARMED] = 0; e[N_VULN] = 0; e[N_DODGE] = EX[t, X_DODGE]
+        if u == 4:                             # renegade_agent: 방어 18, 회피, 반격, 방어 18 (실제 기록 5턴)
+            if c4 == 0 or c4 == 3: e[N_BLK] += scaled_block(e, 18)
+            e[N_DODGE] = 1 if c4 == 1 else 0
+            e[N_CNTR] = 25 if c4 == 2 else 0
+            if c4 == 3: e[N_BOOST] -= 1        # 3연타 8씩 24
+            elif c4 == 0 and e[N_AGE] > 0: e[N_BOOST] += 1
+        if u == 5 and e[N_AGE] == 0: e[N_AUTO] = 1
         s = ET[t, E_SUMMON]
         e[N_INTENT] = 1 if s and e[N_AGE] % s == s - 1 else 0
-        if EX[t, X_ALT] == 4 or EX[t, X_ALT] and c4 == 3: e[N_INTENT] = 3
+        k = EX[t, X_ALT]
+        if k == 5: e[N_INTENT] = (0, 3, 1, 0)[c4]
+        elif k == 6: e[N_INTENT] = 3 if e[N_AGE] % 3 == 2 else 0
+        elif k == 4 or k and c4 == 3: e[N_INTENT] = 3
         e[N_AGE] += 1
     if move:
         n = turn_order(en, rules[ORDER_MODE], order)
         for k in range(n):
+            if not en[order[k], N_ON]: continue      # 앞에서 일어난 적에게 밟혀 쓰러졌다
             if en[order[k], N_DOWN] > 0:           # 쓰러진 적은 제자리에서 일어나 나를 본다. 그 칸에 누가 있으면 5 피해를 주고 계속 누워 있다 (실제 기록)
                 e = en[order[k]]
                 j = standing_at(en, e[N_X], e[N_Y])
@@ -890,9 +930,9 @@ def end_turn(pl, en, grid, nospawn, hand, nh, draw, nd, disc, nc, queue, qn, mar
         if e[N_DOWN] > 0:
             continue
         if e[N_INTENT] == 1:
-            for _ in range(2): mark_summon(pl, en, grid, nospawn, marks, MELEE_ID)
+            for _ in range(1 if e[N_T] == AGENT else 2): mark_summon(pl, en, grid, nospawn, marks, (GRUNT_R if np.random.random() < 0.5 else GRUNT_S) if e[N_T] == AGENT else MELEE_ID)
         elif e[N_INTENT] == 3:
-            support_action(pl, en, grid, nospawn, marks, i)
+            support_action(pl, en, grid, nospawn, marks, disc, nc, i)
         elif e[N_ARMED] or e[N_INTENT] == 0 and hits_friend(pl, en, grid, e[N_T], e[N_X], e[N_Y], e[N_F], buf):   # 앞선 공격에 밀려 범위에 들어와도 맞는다 (실제 기록)
             enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf)
     if pl[P_BLEED] > 0:                        # 출혈: 적의 차례가 끝난 뒤 값만큼 다치고 1씩 줄어든다 (실제 기록)
@@ -1093,11 +1133,12 @@ def strike_back(pl, en, grid):
         if not e[N_ON] or pl[P_HP] <= 0 or abs(pl[P_X] - e[N_X]) + abs(pl[P_Y] - e[N_Y]) != 1:
             continue
         if EX[t, X_THORN] and spiky: hurt_player(pl, max(0, EX[t, X_THORN] + e[N_BOOST]), False)      # 방어도가 남아 있을 때만, 적의 피해 증감이 붙는다 (실제 기록)
-        if EX[t, X_CNT] and e[N_STUN] == 0 and e[N_DOWN] == 0:
+        cnt = EX[t, X_CNT] + e[N_CNTR]
+        if cnt and e[N_STUN] == 0 and e[N_DOWN] == 0:
             if pl[P_DODGE] > 0:
                 pl[P_DODGE] -= 1
                 continue
-            hurt_player(pl, max(0, rnd(EX[t, X_CNT] * e[N_DM] / 100.0) + e[N_BOOST]), False)
+            hurt_player(pl, max(0, rnd(cnt * e[N_DM] / 100.0) + e[N_BOOST]), False)
             if pl[P_BLK] == 0: pl[P_BLEED] += EX[t, X_CBLEED]
             if EX[t, X_CPUSH] and pl[P_HP] > 0: push_player(pl, en, grid, face_towards(e[N_X], e[N_Y], pl[P_X], pl[P_Y], 0))
 
@@ -1287,6 +1328,7 @@ def force_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf):
 def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, buf):
     c = hand[slot]
     dx, dy = OFFS[k, 0], OFFS[k, 1]
+    x0, y0, aimed = pl[P_X], pl[P_Y], en[:, N_ARMED] == 1
     energy = pl[P_EN]
     pl[P_EN] -= min(energy, card_cost(pl, hand, nh, c))
     if CT[c, C_COST] >= 0: use_status(pl, S_FREE)
@@ -1367,7 +1409,7 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                 for _ in range(CT[c, C_HITS]):
                     if en[i, N_ON]: hit_enemy(pl, en, i, c, base, True)
                 if en[i, N_ON] and en[i, N_DODGE] < 0: continue
-                if CT[c, C_WALL] == 1: en[i, N_F] = (d + 2) % 4; en[i, N_ARMED] = 2      # wall_takedown은 적을 돌려세운다 (실제 기록)
+                if CT[c, C_WALL] == 1 or c == THROW or c == THROW_UP: en[i, N_F] = (d + 2) % 4; en[i, N_ARMED] = 2      # wall_takedown과 throw는 적을 나를 보게 돌려세운다 (실제 기록)
                 t = CT[c, C_THROW]
                 if t and t != 8: throw_enemy(pl, en, grid, i, d, t, buf); moved = True
                 if en[i, N_ON] and CT[c, C_PUSH]:
@@ -1437,9 +1479,10 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
         for k2 in range(no):
             i = order[k2]
             e = en[i]
-            if CT[c, C_TYPE] == 3 and c != EMERGENCY and e[N_ON] and EX[e[N_T], X_STEP] and e[N_STUN] == 0 and e[N_DOWN] == 0:      # 이동 카드에만 반응하고 emergency_move와 전진 공격에는 가만히 있다 (실제 기록)
+            if CT[c, C_TYPE] == 3 and c != EMERGENCY and e[N_ON] and (EX[e[N_T], X_STEP] or e[N_T] == AGENT and e[N_AGE] > 0 and e[N_AGE] % 4 == 0) and e[N_STUN] == 0 and e[N_DOWN] == 0:      # 이동 카드에만 반응하고 emergency_move와 전진 공격에는 가만히 있다 (실제 기록)
                 rearm(pl, en, grid, buf)
-                follow(pl, en, grid, i, dist)
+                if ET[e[N_T], E_RANGED] or e[N_T] == AGENT: enemy_move(pl, en, grid, rules, i, dist, np.zeros((GS, GS), np.int32), buf, 1)      # renegade_grunt_ranged는 쏠 수 있는 칸을 다시 찾는다 (실제 기록 4번)
+                else: follow(pl, en, grid, i, dist)
                 e[N_ARMED] = 1 if e[N_INTENT] == 0 and hits_friend(pl, en, grid, e[N_T], e[N_X], e[N_Y], e[N_F], buf) else 0
             if e[N_ON] and ET[e[N_T], E_TRACK] and e[N_STUN] == 0 and e[N_DOWN] == 0:
                 ddx, ddy = pl[P_X] - e[N_X], pl[P_Y] - e[N_Y]
@@ -1458,6 +1501,10 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                     n = area_tiles(pl, en, grid, e[N_T], e[N_X], e[N_Y], e[N_F], False, buf)
                     for q in range(n):
                         if own and standing_at(en, buf[q, 0], buf[q, 1]) >= 0 or buf[q, 0] == qx and buf[q, 1] == qy: hit = True
+                if not hit and aimed[i] and (pl[P_X] != x0 or pl[P_Y] != y0):      # 나를 겨누던 적은 내가 비켜도 쏜다. 뒤에 있던 다른 적이 대신 맞는다 (실제 기록 2번)
+                    n = area_tiles(pl, en, grid, e[N_T], e[N_X], e[N_Y], e[N_F], False, buf)
+                    for q in range(n):
+                        if standing_at(en, buf[q, 0], buf[q, 1]) >= 0: hit = True
                 if hit:
                     e[N_AUTO] -= 1
                     enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf)
@@ -1577,7 +1624,7 @@ def encode(pl, en, grid, hand, nh, nd, nc, marks, obj, obst, goal, mask, obs, th
             v = obs[o:o + F_EN]
             t = e[N_T]
             v[0] = 1.0; v[1] = (e[N_X] - px) / 5.0; v[2] = (e[N_Y] - py) / 5.0
-            v[3] = e[N_HP] / 30.0; v[4] = e[N_HP] / max(1, e[N_MHP]); v[5] = e[N_BLK] / 10.0
+            v[3] = shown_hp(pl, e) / 30.0; v[4] = shown_hp(pl, e) / max(1, pl[P_DEAL] if pl[P_DEAL] and t == AGENT else e[N_MHP]); v[5] = e[N_BLK] / 10.0
             v[6 + e[N_F]] = 1.0
             v[10] = enemy_damage(e) / 15.0; v[11] = min(ET[t, E_RANGE], 5) / 3.0; v[12] = ET[t, E_ADV]; v[13] = ET[t, E_PUSH]
             v[14 + ET[t, E_SHAPE]] = 1.0
@@ -1591,7 +1638,7 @@ def encode(pl, en, grid, hand, nh, nd, nc, marks, obj, obst, goal, mask, obs, th
             v[30] = 1.0 if e[N_INTENT] == 2 else 0.0
             v[29] = (abs(e[N_X] - px) + abs(e[N_Y] - py)) / 5.0
             v[31] = 1.0 if e[N_DOWN] else 0.0; v[32] = e[N_BLEED] / 5.0; v[33] = e[N_DOT] / 10.0; v[34] = e[N_VULN] / 5.0; v[35] = ET[t, E_HEAVY]
-            v[36] = EX[t, X_FRONT]; v[37] = EX[t, X_CNT] * e[N_DM] / 1000.0; v[38] = EX[t, X_CPUSH]; v[39] = EX[t, X_STEP]; v[40] = EX[t, X_BLEED] / 4.0
+            v[36] = EX[t, X_FRONT]; v[37] = (EX[t, X_CNT] + e[N_CNTR]) * e[N_DM] / 1000.0; v[38] = EX[t, X_CPUSH]; v[39] = EX[t, X_STEP]; v[40] = EX[t, X_BLEED] / 4.0
             v[41] = EX[t, X_NOPUSH]; v[42] = EX[t, X_THORN] / 6.0 + EX[t, X_GAIN] / 2.0; v[43] = 1.0 if e[N_INTENT] == 3 else 0.0
             v[F_EN2] = e[N_ISO]; v[F_EN2 + 1] = e[N_DODGE]; v[F_EN2 + 2] = EX[t, X_PIERCE]
         o += F_EN
@@ -1632,10 +1679,10 @@ def encode(pl, en, grid, hand, nh, nd, nc, marks, obj, obst, goal, mask, obs, th
             v[5] = 1.0 if thr[y, x] - pl[P_BLK] >= hp else 0.0
             i = enemy_at(en, x, y)
             if i >= 0:
-                v[6] = 1.0; v[7] = en[i, N_HP] / 20.0; v[8] = en[i, N_BLK] / 10.0
+                v[6] = 1.0; v[7] = shown_hp(pl, en[i]) / 20.0; v[8] = en[i, N_BLK] / 10.0
                 v[9] = enemy_damage(en[i]) / 15.0 if en[i, N_ARMED] == 1 and en[i, N_STUN] == 0 and en[i, N_DOWN] == 0 else 0.0
                 v[24] = 1.0 if front_guard(pl, en[i]) or en[i, N_DODGE] > 0 else 0.0; v[F_TILE2] = en[i, N_ISO]
-                if en[i, N_STUN] == 0 and en[i, N_DOWN] == 0: v[25] = (EX[en[i, N_T], X_CNT] * en[i, N_DM] / 100.0 + EX[en[i, N_T], X_THORN]) / 20.0
+                if en[i, N_STUN] == 0 and en[i, N_DOWN] == 0: v[25] = ((EX[en[i, N_T], X_CNT] + en[i, N_CNTR]) * en[i, N_DM] / 100.0 + EX[en[i, N_T], X_THORN]) / 20.0
                 v[19] = 1.0 if en[i, N_DOWN] else 0.0; v[20] = min(en[i, N_STUN], 2)
                 if (dx == 0) != (dy == 0):     # 밀었을 때의 결과
                     d = face_towards(0, 0, dx, dy, 0)
@@ -1659,7 +1706,7 @@ def encode(pl, en, grid, hand, nh, nd, nc, marks, obj, obst, goal, mask, obs, th
 
 
 # ---------------------------------------------------------------- 목표와 보상
-R_WIN, R_LOSS, R_OBJ, R_DMG, R_KILL, R_HURT, R_STEP, R_TURN, R_HP = 1.0, -1.0, 0.5, 0.008, 0.08, 0.018, 0.002, 0.03, 0.6      # TURN: 턴을 끌면 깎는다. 체력 1.7만큼의 값
+R_WIN, R_LOSS, R_OBJ, R_DMG, R_KILL, R_HURT, R_STEP, R_TURN, R_HP = 1.0, -1.0, 0.5, 0.008, 0.08, 0.018, 0.002, 0.1, 0.6      # TURN: 턴을 끌면 깎는다. 체력 5.6만큼의 값
 R_GOAL = 0.03          # Collect 목표 칸에 한 칸 가까워질 때마다
 MAX_TURNS, MAX_STEPS = 25, 200
 
@@ -1677,7 +1724,7 @@ def update_objectives(pl, obj, obst, goal, won, over):
         elif j == 1:
             s = 1 if pl[P_COMBO] >= obj[1] else (2 if over else 0)
         elif j == 2:
-            s = 1 if pl[P_X] == goal[0] and pl[P_Y] == goal[1] or won and pl[P_TURN] <= obj[2] else (2 if over or pl[P_TURN] > obj[2] else 0)      # 턴 제한 안에 이기면 줍지 않아도 달성한다 (게임 코드)
+            s = 1 if pl[P_X] == goal[0] and pl[P_Y] == goal[1] or won and pl[P_TURN] <= obj[2] else (2 if over or pl[P_TURN] > obj[2] else 0)
         elif j == 3:
             s = 2 if pl[P_HHP] <= 0 else (1 if won else (2 if over else 0))
         elif j == 4:
@@ -1735,10 +1782,10 @@ def _build_tables():
         for j, (n, a, b, w, m) in enumerate(s["rand"]): rn[i, j] = (eid(n), pc(a), pc(b), pc(m)); rw[i, j] = w
         for k, v in s["obj"].items(): ob[i, OBJ_KEYS.index(k)] = v
         for j, n in enumerate(s["levels"]): sl[i, j] = names.index(n)
-    return lv, sp, info, si, fx, rn, rw, ob, sl
+    return lv, sp, info, si, fx, rn, rw, ob, sl, np.array([s.get("deal", 0) for s in SCENARIOS], np.int32)
 
 
-T_LV, T_SP, T_LI, T_SI, T_FX, T_RN, T_RW, T_OB, T_SL = _build_tables()
+T_LV, T_SP, T_LI, T_SI, T_FX, T_RN, T_RW, T_OB, T_SL, T_DEAL = _build_tables()
 STARTER = np.array([CARD_ID[n] for n in ("quick_strike push block wall_takedown front_kick quick_block long_strike dash step slip shift "
                                          "finishing_blow quick_kick counter hammerfist").split()], np.int32)
 EMERGENCY, BONUS, REDRAW = CARD_ID["emergency_move"], CARD_ID["bonus_move"], CARD_ID["redraw_hand"]
@@ -1764,8 +1811,8 @@ REWARDS = np.array([i for i, c in enumerate(CARDS) if c[1] != 7 and i != EMERGEN
 MINIBOSS = np.array([[ENEMY_ID[n] for n in r] for r in MINIBOSSES], np.int32)
 ACT = np.array([s["act"] for s in SCENARIOS], np.int32)
 FIGHTS = np.array([i if s["act"] == 0 else 9 + 9 * (s["act"] - 1) + s["level"] for i, s in enumerate(SCENARIOS)], np.int32)      # 그때까지 얻었을 보상 수의 기준
-ACT_NAMES = ["1막 바이커", "2막 감옥", "3막 닌자", "4막 갱스터"]
-ACT_WEIGHT = [1.0, 1.4, 0.8, 0.6]      # 학습할 때 구역마다 판을 나누는 비율. 앞 구역을 못 깨면 뒤 구역에 가지 못한다
+ACT_NAMES = ["1막 바이커", "2막 감옥", "3막 닌자", "4막 갱스터", "마지막 구역"]
+ACT_WEIGHT = [1.0, 1.4, 0.8, 0.6, 0.35]      # 학습할 때 구역마다 판을 나누는 비율. 앞 구역을 못 깨면 뒤 구역에 가지 못한다
 
 
 @njit(cache=True)
@@ -1821,7 +1868,8 @@ def reset_one(sc, vary, pl, en, grid, nospawn, hand, nh, draw, nd, disc, nc, que
     if obj[3] >= 0:
         if nho: pl[P_HX] = hx; pl[P_HY] = hy; pl[P_HHP] = 28
         else: obj[3] = -1
-    pl[P_SCEN] = sc; pl[P_BOSS] = T_SI[sc, 4]
+    pl[P_SCEN] = sc; pl[P_BOSS] = T_SI[sc, 4]; pl[P_DEAL] = T_DEAL[sc]
+    if pl[P_DEAL]: pl[P_BOSS] = 1
     pl[P_MHP] = 40; pl[P_HP] = 40; pl[P_MEN] = 3; pl[P_MCOMBO] = 10
     # 덱: 기본 덱 + 진행도만큼의 보상 카드
     nd[0] = 0; nc[0] = 0; nh[0] = 0
@@ -1839,7 +1887,7 @@ def reset_one(sc, vary, pl, en, grid, nospawn, hand, nh, draw, nd, disc, nc, que
     if vary:
         for k in range(nd[0]):                  # 진행할수록 기본 덱도 강화되어 있다
             if np.random.random() < min(0.6, 0.015 * pg): draw[k] = UPGRADE[draw[k]]
-        pl[P_MHP] = 40 + 6 * ACT[sc] + np.random.randint(0, min(pg, 20) + 1)
+        pl[P_MHP] = 40 + 6 * min(3, ACT[sc]) + np.random.randint(0, min(pg, 20) + 1)
         if first == -2: pl[P_MHP] += 8
         for _ in range(np.random.randint(0, ACT[sc] + 2)):      # 진행하며 얻는 강화 (실제 기록: 2막 2개, 3막 4개)
             e = ENH_GOOD[np.random.randint(0, len(ENH_GOOD))]
@@ -1872,15 +1920,35 @@ def reset_one(sc, vary, pl, en, grid, nospawn, hand, nh, draw, nd, disc, nc, que
     for j in range(q):
         if queue[j, 0] == -1: queue[j, 0] = MINIBOSS[ACT[sc], ma]
         elif queue[j, 0] == -2: queue[j, 0] = MINIBOSS[ACT[sc], mb]
+    start = min(T_LI[lev, 1], q)
+    if ACT[sc] == 4:
+        if mb == ma or MINIBOSS[4, ma] == MINIBOSS[4, mb]: mb = 1 - ma if ma < 2 else 1
+        for j in range(q):
+            if T_FX[sc, j, 0] == -2 and j < T_SI[sc, 1]: queue[j, 0] = MINIBOSS[4, mb]
+        if pl[P_DEAL] == 0: queue[4] = queue[3]; queue[3] = queue[2]; queue[2] = queue[1]; queue[1] = queue[4]; queue[4] = 0; start = 2      # 마지막 전투: 작은 보스는 2턴과 4턴부터 나온다
     qn[0] = 0; qn[1] = q
     out = np.zeros(2, np.int32)
-    for _ in range(min(T_LI[lev, 1], q)):
+    for _ in range(start):
         if free_tile(pl, en, grid, nospawn, marks, 1, out):
             add_enemy(en, queue[qn[0], 0], queue[qn[0], 1], queue[qn[0], 2], queue[qn[0], 3], out[0], out[1], qn[0])
             qn[0] += 1
     rules[7] = T_LI[lev, 0]        # 동시에 있을 수 있는 적 수. 로그에서 스테이지 값(MaxEnemies 2)이 아니라 맵 값(3)을 따랐다
     place_marks(pl, en, grid, nospawn, queue, qn, marks, rules[7])
     begin_turn(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, rules[MOVE_FIRST] == 1, order, dist, dist2, buf)
+
+
+@njit(cache=True)
+def shown_hp(pl, e):
+    """관측에 적는 적의 체력. 피해를 주는 것이 목표면 이기기까지 남은 피해를 적는다"""
+    return max(0, pl[P_DEAL] - e[N_MHP] + e[N_HP]) if pl[P_DEAL] and e[N_T] == AGENT else e[N_HP]
+
+
+@njit(cache=True)
+def dealt(pl, en):
+    """요원의 체력을 목표만큼 깎았는가. 방어도에 준 피해는 세지 않는다 (실제 기록)"""
+    for i in range(MAX_E):
+        if en[i, N_ON] and en[i, N_T] == AGENT: return shown_hp(pl, en[i]) == 0
+    return True
 
 
 @njit(cache=True)
@@ -1941,6 +2009,7 @@ def step_all(S, acts, weights, vary, obs, mask, rew, done, info, deck=-1):
                 clear = True
                 for i in range(MAX_E):
                     if en[i, N_ON] and ET[en[i, N_T], E_RANK] == 2: clear = False
+            if pl[P_DEAL]: clear = dealt(pl, en)
             won = clear and pl[P_HP] > 0
             lost = pl[P_HP] <= 0 or (hh0 > 0 and pl[P_HHP] <= 0)
             if lost: won = False

@@ -19,6 +19,9 @@ def shots_left(enemy):
     return max(uses) if uses and enemy.get("auto_attacks_left") else enemy.get("auto_attacks_left", 0)
 
 
+AGENT_CARD = {"ai_renegade_attack": 0, "ai_push_all": 1, "ai_renegade_spawn": 2, "ppk_combo": 3}
+
+
 class Observer:
     """encode(state) -> (obs, mask), decode(action) -> 게임 명령. 표에 없는 카드와 적은 unknown에 모은다."""
 
@@ -46,13 +49,17 @@ class Observer:
         pl[F.P_TURN] = st["turn"]; pl[F.P_CNT] = st.get("counter_count", 0); pl[F.P_CDMG] = 10; pl[F.P_ENEXT] = st.get("energy_next", 0); pl[F.P_DMOD] = st.get("damage_mod", 0)
         pl[F.P_HURT] = st.get("damage_taken", 0); pl[F.P_FF] = st.get("infight_kills", 0); pl[F.P_VK] = st.get("void_kills", 0)
         for n in st.get("enhancements") or []:
-            if n in F.ENH and F.ENH[n][0] != F.H_DMG: pl[F.P_H + F.ENH[n][0]] += F.ENH[n][1]
+            if n in F.ENH:
+                pl[F.P_H + F.ENH[n][0]] += F.ENH[n][1]
+                if F.ENH[n][0] == F.H_DMG: pl[F.P_DMOD] += F.ENH[n][1]      # damage_mod에는 들어 있지 않다 (v0.8.6 기록)
         if st.get("enhancement_values"): pl[F.P_H:F.P_H + F.NH] = st["enhancement_values"]      # 시뮬레이터가 만든 JSON
         self.key = (st.get("fight_id"), st["turn"])
         if self.dodged[0] != self.key: self.dodged = (self.key, set())
         if self.born[0] != self.key[0] or st["turn"] < self.born[1]: self.born = (self.key[0], st["turn"], {})
         self.born = (self.key[0], st["turn"], self.born[2])      # 적마다 처음 본 턴
         iso = next((o for o in st.get("objectives", []) if o["type"] == "IsolateEntity" and OBJ_STATE.get(o["state"], 0) == 0), None)
+        pl[F.P_DEAL] = next((int(o.get("param", 0)) for o in st.get("objectives", []) if o["type"] == "DealDamageToEntity" and OBJ_STATE.get(o["state"], 0) == 0), 0)
+        if pl[F.P_DEAL]: pl[F.P_BOSS] = 1
         foes = sorted(e["index"] for e in st["entities"] if "definition_id" in e)
         self.at = {}
         k = 0
@@ -70,15 +77,21 @@ class Observer:
                 r = en[k]; k += 1
                 r[F.N_ON], r[F.N_T], r[F.N_X], r[F.N_Y], r[F.N_F] = 1, t, e["x"] + 1, e["y"] + 1, FACING.get(e["facing"], 0)
                 r[F.N_HP], r[F.N_MHP], r[F.N_BLK], r[F.N_STUN] = e["hp"], e["max_hp"], e["block"], e["stun"]
+                if t == F.AGENT:                      # 요원의 4턴 주기와 이번 턴의 반격
+                    c = AGENT_CARD.get(e.get("selected_card"))
+                    if c is not None: self.born[2][e["index"]] = st["turn"] - c      # N_AGE는 아래에서 이 값으로 정한다
+                    r[F.N_CNTR] = 25 * any(x["type"] == "Counter" for x in e.get("statuses") or [])
                 d = e.get("damage")                   # 여러 번 때리는 적은 한 대의 피해가 온다 (게임 코드)
+                if d is not None and e.get("selected_card") == "ppk_combo": d *= 3
                 r[F.N_DM] = 100
                 if F.EX[t, F.X_CNT]: r[F.N_DM] = min((80, 100, 120, 125, 150, 200), key=lambda m: abs(e["max_hp"] - ET[t, F.E_HP] * m / 100))      # 반격 피해의 배율은 최대 체력으로 짐작한다
                 r[F.N_BOOST] = d - F.enemy_damage(r) // F.EH[t] if d is not None else 0
-                r[F.N_ARMED] = int(e["attack_active"]); r[F.N_AUTO] = shots_left(e); r[F.N_INTENT] = {"summon": 1, "done": 2, "support": 3}.get(e.get("intent"), 0)
+                r[F.N_ARMED] = int(e["attack_active"]); r[F.N_AUTO] = shots_left(e)      # gangster_rifle은 턴마다 3번
+                r[F.N_INTENT] = {"summon": 1, "done": 2, "support": 3}.get(e.get("intent"), 0)
                 if d is None and F.EX[t, F.X_ALT] and r[F.N_INTENT] == 0: r[F.N_INTENT] = 3      # 공격 대신 다른 행동을 하는 턴에는 피해 값이 없다 (실제 기록)
                 r[F.N_DOWN] = int(bool(e.get("downed"))); r[F.N_BLEED] = e.get("bleeding") or 0
                 r[F.N_DOT] = e.get("damage_per_turn", 0); r[F.N_VULN] = e.get("vulnerable", 0)
-                if ET[t, F.E_RANK] == 2: pl[F.P_BOSS] = 1
+                if ET[t, F.E_RANK] == 2 and t != F.AGENT: pl[F.P_BOSS] = 1
                 if e.get("statuses") is not None: r[F.N_DODGE] = sum(max(1, int(x.get("uses") or 0)) for x in e["statuses"] if x["type"] == "Dodge")
                 elif F.EX[t, F.X_DODGE] and e["index"] not in self.dodged[1]: r[F.N_DODGE] = 1      # 상태가 오지 않으면 이번 턴에 때렸는지로 짐작한다
                 r[F.N_ORD] = e["index"]; r[F.N_AGE] = 1 + st["turn"] - self.born[2].setdefault(e["index"], st["turn"])      # 관측에는 없고, 이 상태에서 앞을 내다볼 때 쓴다
@@ -177,7 +190,7 @@ def sim_to_json(S, mask, n=0):
             ents.append(dict(index=i + 1, playable_type="None", definition_id=ENEMIES[e[F.N_T]][0], x=I(e[F.N_X]) - 1, y=I(e[F.N_Y]) - 1, hp=I(e[F.N_HP]),
                              max_hp=I(e[F.N_MHP]), block=I(e[F.N_BLK]), stun=I(e[F.N_STUN]), downed=bool(e[F.N_DOWN]), bleeding=I(e[F.N_BLEED]), damage_per_turn=I(e[F.N_DOT]), vulnerable=I(e[F.N_VULN]), facing=names[e[F.N_F]], damage=I(F.enemy_damage(e) // F.EH[e[F.N_T]]),
                              attack_active=bool(e[F.N_ARMED] == 1), auto_attacks_left=I(e[F.N_AUTO]), intent=("attack", "summon", "done", "support")[e[F.N_INTENT]],
-                             isolate_target=bool(e[F.N_ISO]), statuses=[dict(type="Dodge", turns=1, uses=1, value=0)] if e[F.N_DODGE] > 0 else []))
+                             isolate_target=bool(e[F.N_ISO]), statuses=[dict(type="Dodge", turns=1, uses=1, value=0)] * int(e[F.N_DODGE] > 0) + [dict(type="Counter", turns=1, uses=0, value=0)] * int(e[F.N_CNTR] > 0)))
     nh = I(S.nh[n, 0])
     hand = []
     for s in range(nh):
@@ -194,6 +207,7 @@ def sim_to_json(S, mask, n=0):
     T, ST = list(OBJ_TYPE), ["Active", "Completed", "Failed"]
     objs = [dict(type=T[j], param=I(S.obj[n, j]), state=ST[S.obst[n, j]], **(dict(x=I(S.goal[n, 0]) - 1, y=I(S.goal[n, 1]) - 1) if j == 2 else {}))
             for j in range(NO) if S.obj[n, j] >= 0]
+    if pl[F.P_DEAL]: objs.append(dict(type="DealDamageToEntity", param=I(pl[F.P_DEAL]), state="Active"))
     W = GS - 2
     return dict(status="in_combat", width=W, height=W, tiles=S.grid[n, 1:-1, 1:-1].ravel().tolist(), turn=I(pl[F.P_TURN]), player_entity_index=0,
                 entities=ents, hand=hand, draw_count=I(S.nd[n, 0]), discard_count=I(S.nc[n, 0]), counter_count=I(pl[F.P_CNT]), enhancement_values=[I(v) for v in pl[F.P_H:F.P_H + F.NH]], energy_next=I(pl[F.P_ENEXT]), damage_mod=I(pl[F.P_DMOD]), statuses=sts, damage_mod_next=I(pl[F.P_BNEXT]), retain_cards=I(pl[F.P_RETN]),

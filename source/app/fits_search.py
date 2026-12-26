@@ -10,14 +10,15 @@ import numpy as np
 
 import fits_sim as F
 from fits_bridge import CARD_ID, ENEMY_ID
-from fits_data import LEVELS, SCENARIOS
+from fits_data import ENEMIES, LEVELS, SCENARIOS
 
 HEALS_AFTER_FIGHT = "damage_every_turn"       # 치명적인 거래: 매 턴 시작에 3 피해, 대신 이기면 HP를 모두 회복 (실제 기록)
 HP_WEIGHT, OBJECTIVE_WEIGHT = 0.3, 0.1        # 이긴 판끼리 비교할 때 남은 HP와 부가 목표의 비중
 TURN_WEIGHT = 0.01                            # 이긴 판끼리 비교할 때, 한 턴 늦게 끝날 때마다 빼는 점수
 SLOW_SECONDS = 3.0
-MELEE = ENEMY_ID["enemy_melee"]
+MELEE, GRUNTS = ENEMY_ID["enemy_melee"], (F.GRUNT_R, F.GRUNT_S)
 LEVEL_NAMES = list(LEVELS)
+LAST_FIGHT = next(i for i, s in enumerate(SCENARIOS) if s["act"] == 4 and not s.get("deal"))      # 마지막 구역의 마지막 전투
 
 
 class Memory:
@@ -64,7 +65,9 @@ class Memory:
         """지금 맵과 지금까지 나온 적에 맞는 스테이지들"""
         seen = [self.enemies[k] for k in sorted(self.enemies)]
         limit = next((o.get("param") for o in st.get("objectives", []) if o["type"] == "CompleteByTurn"), None)
-        here = [i for i, s in enumerate(SCENARIOS) if st.get("level_id") in s["levels"]]
+        deal = next((int(o.get("param", 0)) for o in st.get("objectives", []) if o["type"] == "DealDamageToEntity"), 0)
+        here = [i for i, s in enumerate(SCENARIOS) if st.get("level_id") in s["levels"] and s.get("deal", 0) == deal]
+        if here and all(i == LAST_FIGHT for i in here): return here      # 나오는 순서가 표와 달라 guess에서 따로 정한다
 
         def fits(s):
             fixed = [r[0] for r in s["fixed"]]
@@ -105,9 +108,20 @@ class Search:
         S.draw[b, :len(pile)], S.disc[b, :len(gone)] = pile, gone
         options = memory.scenarios(st)
         seen, markers = len(memory.enemies), int(S.marks[b, :, 0].sum())
+        called = random.choice(GRUNTS) if F.AGENT in S.en[b, :, F.N_T] else MELEE      # 적이 불러낸 졸개
         S.queue[b], S.qn[b] = 0, 0
         n = 0
-        if options:
+        if options == [LAST_FIGHT]:           # 요원, 졸개 하나, 서로 다른 작은 보스 둘의 순서로 나온다
+            S.pl[b, F.P_SCEN] = LAST_FIGHT
+            fixed, names = F.T_FX[LAST_FIGHT], set(memory.enemies.values())
+            bosses = [int(t) for t in dict.fromkeys(F.MINIBOSS[4])]
+            random.shuffle(bosses)
+            bosses.sort(key=lambda t: ENEMIES[t][0] not in names)      # 이미 나온 보스를 앞에 둔다
+            S.queue[b, 0], S.queue[b, 1] = fixed[0], F.T_RN[LAST_FIGHT, random.randrange(2)]
+            S.queue[b, 2], S.queue[b, 3] = fixed[1], fixed[2]
+            S.queue[b, 2:4, 0] = bosses[:2]
+            n, seen = 4, 2 + sum(ENEMIES[t][0] in names for t in bosses)      # 요원이 부른 졸개는 세지 않는다
+        elif options:
             sc = random.choice(options)
             row = F.T_SI[sc]
             total = min(int(row[1] + row[2]), len(S.queue[b]))
@@ -122,7 +136,7 @@ class Search:
             n = total
             S.pl[b, F.P_SCEN] = sc
         for m in range(markers):              # 표시된 자리에는 아직 안 나온 적이 차례로 나온다
-            S.marks[b, m, 3:5] = (seen + m, 0) if seen + m < n else (MELEE, 1)
+            S.marks[b, m, 3:5] = (seen + m, 0) if seen + m < n else (called, 1)
         S.qn[b] = min(seen + markers, n), n
 
     def prepare(self, observer, st, count):
