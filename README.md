@@ -19,5 +19,6 @@ Fights in Tight Spaces를 AI가 플레이하게 하는 비공식 모드입니다
 ## 폴더
 
 - `latest.json`: 최신 버전의 주소와 확인값. `FITS_update.bat`이 이 파일을 읽습니다.
+- `test.json`, `FITS_update_test.bat`: 아직 게임에서 확인하지 않은 시험 버전
 - `packages/`: 배포한 버전
 - `source/`: 모드(C#)와 AI(Python) 소스
