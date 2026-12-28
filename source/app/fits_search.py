@@ -16,6 +16,7 @@ HEALS_AFTER_FIGHT = "damage_every_turn"       # 치명적인 거래: 매 턴 시
 HP_WEIGHT, OBJECTIVE_WEIGHT = 0.3, 0.1        # 이긴 판끼리 비교할 때 남은 HP와 부가 목표의 비중
 TURN_WEIGHT = 0.01                            # 이긴 판끼리 비교할 때, 한 턴 늦게 끝날 때마다 빼는 점수
 SLOW_SECONDS = 3.0
+LONGEST_TURN = 16                             # 한 턴에 두어 보는 행동 수의 한도
 MELEE, GRUNTS = ENEMY_ID["enemy_melee"], (F.GRUNT_R, F.GRUNT_S)
 LEVEL_NAMES = list(LEVELS)
 LAST_FIGHT = next(i for i, s in enumerate(SCENARIOS) if s["act"] == 4 and not s.get("deal"))      # 마지막 구역의 마지막 전투
@@ -81,10 +82,11 @@ class Memory:
 
 
 class Search:
-    def __init__(self, net, actions=6, plays=48, margin=1.0, least=0.002):
+    def __init__(self, net, actions=6, plays=48, margin=1.0, least=0.002, lines=6, tries=480):
         import torch
         self.torch, self.net = torch, net
         self.actions, self.plays, self.margin, self.least = actions, plays, margin, least
+        self.lines, self.tries = lines, tries      # 한 턴을 끝까지 둔 수순을 tries번 만들어 보고 좋은 lines개를 후보에 넣는다
         self.memory, self.sims = Memory(), {}
 
     def warm_up(self):
@@ -168,26 +170,76 @@ class Search:
         p = np.exp(logits - logits.max())
         p /= p.sum()
         best = [int(a) for a in np.argsort(-p)[:self.actions] if p[a] > self.least and mask[a]]
-        if len(best) < 2:
-            return int(logits.argmax())
         start = time.time()
-        score = self.play_out(observer, st, mask, best)
+        plans = [[a] for a in best or [int(logits.argmax())]]
+        if self.lines and mask.sum() > 1:
+            plans += [q for q in self.turn_lines(observer, st, mask) if q not in plans]
+        if len(plans) < 2:
+            return plans[0][0]
+        score = self.play_out(observer, st, mask, plans)
         if time.time() - start > SLOW_SECONDS and self.plays > 8:      # 느린 컴퓨터에서는 시행 횟수를 줄인다
             self.plays //= 2
+            self.tries //= 2
         gain = score - score[0]               # 같은 가정끼리의 차이
         sure = gain.mean(1) - (0.0 if bold else self.margin) * np.sqrt(gain.var(1) / self.plays + 1e-6)
         sure[0] = 0
-        return best[int(sure.argmax())]
+        return plans[int(sure.argmax())][0]
 
-    def play_out(self, observer, st, mask, actions):
-        """[행동, 진행 번호] -> 점수. 지면 0, 이기면 1에 남은 HP와 부가 목표만큼 더하고 걸린 턴만큼 조금 뺀다"""
-        count = len(actions) * self.plays
+    def turn_lines(self, observer, st, mask):
+        """이번 턴을 끝까지 둔 수순 중 좋아 보이는 것들. 모델이 혼자서는 떠올리지 않는 수순도 찾는다.
+        절반은 모델의 확률을 따르고 절반은 아무 행동이나 고른다. 턴이 끝난 뒤의 판은 모델이 매긴 값으로 비교한다"""
+        count = self.tries
+        sim = self.prepare(observer, st, count)
+        sim.mask[:] = mask
+        S, mask_now, rows = sim.S, sim.mask, np.arange(count)
+        value, taken, obs = np.zeros(count), [[] for _ in range(count)], None
+        free = np.arange(count) // self.plays % 2 == 1
+        for _ in range(LONGEST_TURN):
+            noise = np.random.gumbel(size=mask_now.shape)
+            weight = np.where(mask_now, 0.0, -np.inf)
+            weight[:, F.END_TURN] -= 1.0
+            if obs is not None:
+                weight = np.where(free[rows][:, None], weight, self.logits(obs, mask_now) / 1.5)
+            todo = (weight + noise).argmax(1)
+            turn = S.pl[:, F.P_TURN].copy()
+            obs, rew, done, info = np.zeros((len(rows), F.OBS_DIM), np.float32), np.zeros(len(rows), np.float32), np.zeros(len(rows), bool), np.zeros((len(rows), 7), np.int32)
+            F.step_all(S, todo, sim.weights, True, obs, mask_now, rew, done, info)
+            for i, r in enumerate(rows):
+                taken[r].append(int(todo[i]))
+            value[rows] += rew
+            over = done | (S.pl[:, F.P_TURN] != turn)
+            if (over & ~done).any():
+                with self.torch.no_grad():
+                    ended = np.flatnonzero(over & ~done)
+                    value[rows[ended]] += self.net(self.torch.as_tensor(obs[ended]), self.torch.as_tensor(mask_now[ended]))[1].numpy()
+            keep = ~over
+            rows, obs, mask_now, S = rows[keep], obs[keep], mask_now[keep], F.State(*(a[keep] for a in S))
+            if not len(rows):
+                break
+        value[rows] = -np.inf                 # 끝나지 않은 수순은 쓰지 않는다
+        found = {}
+        for r in range(count):
+            found.setdefault(tuple(taken[r]), []).append(value[r])
+        lines, seen = [], set()
+        for line, v in sorted(((q, float(np.mean(v))) for q, v in found.items()), key=lambda x: -x[1]):
+            if round(v, 3) in seen or v == -np.inf:      # 순서만 다르고 결과가 같은 수순은 하나만 남긴다
+                continue
+            seen.add(round(v, 3))
+            lines.append(list(line))
+            if len(lines) == self.lines:
+                break
+        return lines
+
+    def play_out(self, observer, st, mask, plans):
+        """[수순, 진행 번호] -> 점수. 수순대로 둔 다음부터는 모델이 고른다. 지면 0, 이기면 1에 남은 HP와 부가 목표만큼 더하고 걸린 턴만큼 조금 뺀다"""
+        count = len(plans) * self.plays
         sim = self.prepare(observer, st, count)
         sim.mask[:] = mask
         max_hp = max(1, int(sim.S.pl[0, F.P_MHP]))
         hp_weight = 0.0 if HEALS_AFTER_FIGHT in (st.get("enhancements") or []) else HP_WEIGHT      # 이기면 모두 회복하므로 남은 HP는 상관없다
         score, rows = np.zeros(count), np.arange(count)      # rows: 아직 진행 중인 판
-        S, mask_now, todo = sim.S, sim.mask, np.repeat(np.asarray(actions, np.int64), self.plays)
+        S, mask_now, todo = sim.S, sim.mask, np.repeat(np.asarray([q[0] for q in plans], np.int64), self.plays)
+        step = 0
         while len(rows):
             obs, rew, done, info = np.zeros((len(rows), F.OBS_DIM), np.float32), np.zeros(len(rows), np.float32), np.zeros(len(rows), bool), np.zeros((len(rows), 7), np.int32)
             F.step_all(S, todo, sim.weights, True, obs, mask_now, rew, done, info)
@@ -202,4 +254,9 @@ class Search:
                 rows, obs, mask_now, S = rows[keep], obs[keep], mask_now[keep], F.State(*(a[keep] for a in S))
             if len(rows):
                 todo = self.logits(obs, mask_now).argmax(1)
-        return score.reshape(len(actions), self.plays)
+                step += 1
+                for i, r in enumerate(rows):
+                    plan = plans[r // self.plays]
+                    if step < len(plan) and mask_now[i, plan[step]]:
+                        todo[i] = plan[step]
+        return score.reshape(len(plans), self.plays)
