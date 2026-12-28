@@ -13,7 +13,8 @@ from fits_bridge import CARD_ID, ENEMY_ID
 from fits_data import ENEMIES, LEVELS, SCENARIOS
 
 HEALS_AFTER_FIGHT = "damage_every_turn"       # 치명적인 거래: 매 턴 시작에 3 피해, 대신 이기면 HP를 모두 회복 (실제 기록)
-HP_WEIGHT, OBJECTIVE_WEIGHT = 0.3, 0.1        # 이긴 판끼리 비교할 때 남은 HP와 부가 목표의 비중
+HP_WEIGHT, OBJECTIVE_WEIGHT = 3.0, 0.1        # 이긴 판끼리 비교할 때 남은 HP와 부가 목표의 비중. 시뮬레이터에서 HP 10%로 시작한 전투는
+                                              # 가득 찬 HP로 시작한 전투의 20~50%만 이긴다. 남은 HP는 다음 전투들을 이길 가능성이다
 TURN_WEIGHT = 0.01                            # 이긴 판끼리 비교할 때, 한 턴 늦게 끝날 때마다 빼는 점수
 SLOW_SECONDS = 3.0
 LONGEST_TURN = 16                             # 한 턴에 두어 보는 행동 수의 한도
@@ -192,7 +193,8 @@ class Search:
         sim = self.prepare(observer, st, count)
         sim.mask[:] = mask
         S, mask_now, rows = sim.S, sim.mask, np.arange(count)
-        value, taken, obs = np.zeros(count), [[] for _ in range(count)], None
+        value, left, taken, obs = np.zeros(count), np.zeros(count), [[] for _ in range(count)], None
+        max_hp = max(1, int(S.pl[0, F.P_MHP]))
         free = np.arange(count) // self.plays % 2 == 1
         for _ in range(LONGEST_TURN):
             noise = np.random.gumbel(size=mask_now.shape)
@@ -208,6 +210,7 @@ class Search:
                 taken[r].append(int(todo[i]))
             value[rows] += rew
             over = done | (S.pl[:, F.P_TURN] != turn)
+            left[rows] = np.where(done, np.where(info[:, 0] > 0, info[:, 4], 0), S.pl[:, F.P_HP]) / max_hp
             if (over & ~done).any():
                 with self.torch.no_grad():
                     ended = np.flatnonzero(over & ~done)
@@ -219,15 +222,17 @@ class Search:
         value[rows] = -np.inf                 # 끝나지 않은 수순은 쓰지 않는다
         found = {}
         for r in range(count):
-            found.setdefault(tuple(taken[r]), []).append(value[r])
+            found.setdefault(tuple(taken[r]), []).append(r)
+        found = {q: (float(np.mean(value[r])), float(np.mean(left[r]))) for q, r in found.items()}
         lines, seen = [], set()
-        for line, v in sorted(((q, float(np.mean(v))) for q, v in found.items()), key=lambda x: -x[1]):
-            if round(v, 3) in seen or v == -np.inf:      # 순서만 다르고 결과가 같은 수순은 하나만 남긴다
-                continue
-            seen.add(round(v, 3))
-            lines.append(list(line))
-            if len(lines) == self.lines:
-                break
+        for care, limit in ((0.0, self.lines // 2), (1.0, self.lines)):      # 절반은 모델의 값으로, 나머지는 남은 HP를 더 아끼는 쪽으로 고른다
+            for line, (v, h) in sorted(found.items(), key=lambda x: -x[1][0] - care * x[1][1]):
+                if len(lines) >= limit:
+                    break
+                if round(v, 3) in seen or v == -np.inf:      # 순서만 다르고 결과가 같은 수순은 하나만 남긴다
+                    continue
+                seen.add(round(v, 3))
+                lines.append(list(line))
         return lines
 
     def play_out(self, observer, st, mask, plans):

@@ -44,7 +44,7 @@ namespace FITS_RLBridge
         public Ability Ability;
     }
 
-    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.8.6")]
+    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.9.0")]
     public class Plugin : BasePlugin
     {
         internal static ManualLogSource Logger;
@@ -61,6 +61,7 @@ namespace FITS_RLBridge
         internal static volatile string LastOutcome = "none";
         internal static AbilityDataSystem AbilitySystem;
         internal static BoardSystem BoardSys;
+        internal static string LastLevelId = "";
         private static List<Dictionary<string, object>> _lastObjectives = new();
 
         private static readonly ConcurrentQueue<PendingCommand> _commandQueue = new();
@@ -70,7 +71,7 @@ namespace FITS_RLBridge
         public override void Load()
         {
             Logger = Log;
-            Logger.LogInfo("FITS RL Bridge v0.8.6 loading...");
+            Logger.LogInfo("FITS RL Bridge v0.9.0 loading...");
 
             var harmony = new Harmony("com.fits.rlbridge");
             harmony.PatchAll(typeof(BoardSystemPatch));
@@ -87,7 +88,7 @@ namespace FITS_RLBridge
             catch (Exception ex) { Logger.LogWarning($"Objective hooks unavailable: {ex.Message}"); }
 
             StartHttpServer();
-            Logger.LogInfo("FITS RL Bridge v0.8.6 ready on http://127.0.0.1:8765/");
+            Logger.LogInfo("FITS RL Bridge v0.9.0 ready on http://127.0.0.1:8765/");
         }
 
         private static void StartHttpServer()
@@ -185,6 +186,14 @@ namespace FITS_RLBridge
                     {
                         _commandQueue.Enqueue(new PendingCommand { Type = "win" });
                         responseBody = "{\"ok\":true,\"queued\":\"win\"}";
+                    }
+                    else if (path == "/reward")
+                    {
+                        responseBody = RewardWatch.Json;      // the reward screen: offered cards, current deck
+                    }
+                    else if (path == "/reward/advice" && int.TryParse(q["id"], out int rewardId))
+                    {
+                        responseBody = RewardWatch.SetAdvice(rewardId, q["text"]) ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"closed\"}";
                     }
                     else if (path == "/last_result")
                     {
@@ -1349,6 +1358,7 @@ namespace FITS_RLBridge
                     // The old board stays up for a moment after a restart request.
                     if (Environment.TickCount64 - _resetTick < 700) return;
                     _fightActive = true;
+                    LastLevelId = board.LevelID ?? "";
                     _fightId++;
                     _fightTurn = turn;
                     _baseCompleted = boardSystem.hasCompletedBoard;

@@ -16,14 +16,15 @@ namespace FITS_RLBridge
         private const float ButtonW = 168, ButtonH = 40, Gap = 8, Right = 14, Top = 262;      // 1080p 기준 크기
         private const float LogW = 620, LogH = 300;
         private const int LogRows = 13, LogColumns = 74;
+        private const float AdviceW = 330, AdviceH = 190;
 
         // 유니티 값(Color 등)을 정적 필드의 초깃값으로 만들면 안 된다. 이 클래스를 처음 건드린 것이 다른 스레드면
         // 그 스레드에서 게임 함수가 불려 게임이 멈출 수 있다. 유니티는 Tick(게임의 주 스레드)에서만 쓴다.
         private static Color _red, _gray, _orange, _dark;
 
-        private static GameObject _root, _logPanel;
+        private static GameObject _root, _logPanel, _advicePanel;
         private static Image _aiBack;
-        private static Text _aiText, _logButtonText, _logText;
+        private static Text _aiText, _logButtonText, _logText, _adviceText;
         private static Rect _aiRect, _logRect;
         private static int _width, _height, _revision = -1, _errors, _shade = -1;
         private static bool _showLog, _failedShown;
@@ -56,6 +57,7 @@ namespace FITS_RLBridge
                     if (_errors == 5) Plugin.Logger.LogError("화면 버튼을 만들지 못했습니다. F8 키로 AI를 켜고 끌 수 있습니다.");
                 }
             }
+            if (!_off && _ticks >= 60) RewardWatch.Tick(fighting);
             try { ReadInput(); }
             catch (Exception e) { if (_held.TryAdd(-1, true)) Plugin.Logger.LogWarning($"Overlay input: {e}"); }
         }
@@ -93,6 +95,9 @@ namespace FITS_RLBridge
             var panel = Box("Panel", new Rect(x - (Gap + LogW) * k, _aiRect.y + _aiRect.height - LogH * k, LogW * k, LogH * k), _dark, false);
             _logPanel = panel.gameObject;
             _logText = Label(_logPanel, font, 15 * k, TextAnchor.LowerLeft, 10 * k);
+            y -= (AdviceH + Gap) * k;
+            _advicePanel = Box("Advice", new Rect(_width - (Right + AdviceW) * k, y, AdviceW * k, AdviceH * k), _dark, false).gameObject;
+            _adviceText = Label(_advicePanel, font, 20 * k, TextAnchor.UpperLeft, 12 * k);
             _revision = _shade = -1;
             Plugin.Logger.LogInfo($"화면 버튼 준비됨 ({_width}x{_height})");
         }
@@ -148,6 +153,9 @@ namespace FITS_RLBridge
             _shade = shade;
             Set(_logButtonText, _showLog ? "기록 숨기기 (F9)" : "기록 보기 (F9)");
             if (_logPanel.activeSelf != _showLog) _logPanel.SetActive(_showLog);
+            string advice = RewardWatch.Text;
+            if (_advicePanel.activeSelf != (advice != "")) _advicePanel.SetActive(advice != "");
+            Set(_adviceText, advice);
             if (_showLog && _revision != AiRunner.Revision)
             {
                 _revision = AiRunner.Revision;

@@ -16,6 +16,7 @@ import numpy as np
 
 import fits_sim
 from fits_bridge import CARD_ID, Observer
+from fits_deck import RewardAdvisor
 from fits_env import FightsInTightSpacesEnv
 from fits_sim import END_TURN, HAND, NT, OFFS
 
@@ -350,6 +351,7 @@ class Player:
 def follow(player, attempts_per_fight=5, limit=None):
     """게임 화면의 버튼이 켜져 있는 동안, 전투가 시작되면 플레이하고 이기면 다음 전투를 기다린다. 게임이 꺼지면 끝난다."""
     env = player.env
+    advisor = RewardAdvisor(env, player.log)
     count = {"win": 0, "loss": 0}
     finished, retry, tries, waiting, on, lost = 0, False, 0, False, False, 0
 
@@ -360,6 +362,7 @@ def follow(player, attempts_per_fight=5, limit=None):
         try:
             state = control("?ready=1")
             lost = 0
+            advisor.check()
             if not state["on"]:
                 if on:
                     env._get("/speed?scale=1")
@@ -379,6 +382,7 @@ def follow(player, attempts_per_fight=5, limit=None):
                 time.sleep(0.5)
                 continue
             waiting = False
+            advisor.note(st)
             env._first_reset = not retry      # 참이면 지금 전투를 이어서 하고, 거짓이면 전투를 처음부터 다시 한다
             tries = tries + 1 if retry else 1
             print("--- 전투를 다시 시작합니다 ---" if retry else "--- 전투 시작 ---", flush=True)

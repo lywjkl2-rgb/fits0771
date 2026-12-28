@@ -295,6 +295,8 @@ def push_enemy(pl, en, grid, i, d, by_enemy):
         hurt_enemy(pl, en, i, coll, by_enemy)
         if j >= 0:
             hurt_enemy(pl, en, j, coll, by_enemy)
+        elif pl[P_X] == nx and pl[P_Y] == ny: hurt_player(pl, 4, False)      # 밀려온 적에게 부딪히면 나도 다친다 (실제 기록 7번)
+        elif pl[P_HHP] > 0 and pl[P_HX] == nx and pl[P_HY] == ny: pl[P_HHP] = max(0, pl[P_HHP] - 4)
     else:
         shift_enemy(pl, e, nx, ny)
 
@@ -384,6 +386,9 @@ def enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf):
                 elif not guarded(en[j], e[N_X], e[N_Y]): hurt_enemy(pl, en, j, dmg, True)
                 if ET[t, E_PUSH] and en[j, N_ON]:
                     push_enemy(pl, en, grid, j, f, True)
+                elif ET[t, E_PUSH] and not EX[en[j, N_T], X_NOPUSH]:      # 맞고 쓰러진 적도 밀리며 뒤에 있는 쪽에 4 피해를 준다 (실제 기록)
+                    if pl[P_X] == x + DX[f] and pl[P_Y] == y + DY[f]: hurt_player(pl, 4, False)
+                    else: hurt_enemy(pl, en, enemy_at(en, x + DX[f], y + DY[f]), 4, True)
     # 반격: 공격받은 뒤에도 붙어 있으면 발동 (kind 2는 2칸, 4는 거리 무관)
     if hit_player and pl[P_HP] > 0 and pl[P_CNT] > 0:
         reach = 2 if pl[P_CKIND] == 2 else (20 if pl[P_CKIND] == 4 else 1)
@@ -395,7 +400,7 @@ def enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf):
             cd = pl[P_CDMG] + pl[P_CC] * pl[P_COMBO]
             if cd > 0: cd += pl[P_DMOD]                           # 이번 턴 피해 보너스가 붙는다 (실제 기록)
             if cd > 0 and not front_guard(pl, e) and not dodges(e):
-                if e[N_BLK] > 0 and EX[t, X_THORN]: hurt_player(pl, max(0, EX[t, X_THORN] + e[N_BOOST]), False)      # 반격해도 가시에 찔린다 (실제 기록)
+                if e[N_BLK] > 0 and EX[t, X_THORN]: hurt_player(pl, max(0, EX[t, X_THORN] + e[N_BOOST] + pl[P_H + H_TAKE]), False)      # 반격해도 가시에 찔린다 (실제 기록)
                 hurt_enemy(pl, en, i, cd, False)
                 pl[P_COMBO] = combo_cap(pl, pl[P_COMBO] + 1)      # 실제 로그로 확인
             if e[N_ON]:
@@ -1130,15 +1135,15 @@ def strike_back(pl, en, grid):
         spiky = e[N_HIT] == 2
         e[N_HIT] = 0
         t = e[N_T]
-        if not e[N_ON] or pl[P_HP] <= 0 or abs(pl[P_X] - e[N_X]) + abs(pl[P_Y] - e[N_Y]) != 1:
-            continue
-        if EX[t, X_THORN] and spiky: hurt_player(pl, max(0, EX[t, X_THORN] + e[N_BOOST]), False)      # 방어도가 남아 있을 때만, 적의 피해 증감이 붙는다 (실제 기록)
+        if not e[N_ON] or pl[P_HP] <= 0: continue
+        if EX[t, X_THORN] and spiky: hurt_player(pl, max(0, EX[t, X_THORN] + e[N_BOOST] + pl[P_H + H_TAKE]), False)      # 방어도가 남아 있을 때만, 적의 피해 증감이 붙는다. 때린 뒤 떨어져 있어도 찔린다 (실제 기록)
+        if abs(pl[P_X] - e[N_X]) + abs(pl[P_Y] - e[N_Y]) != 1 or pl[P_HP] <= 0: continue
         cnt = EX[t, X_CNT] + e[N_CNTR]
         if cnt and e[N_STUN] == 0 and e[N_DOWN] == 0:
             if pl[P_DODGE] > 0:
                 pl[P_DODGE] -= 1
                 continue
-            hurt_player(pl, max(0, rnd(cnt * e[N_DM] / 100.0) + e[N_BOOST]), False)
+            hurt_player(pl, max(0, rnd(cnt * e[N_DM] / 100.0) + e[N_BOOST] + pl[P_H + H_TAKE]), False)      # 받는 피해를 줄이는 강화(distraction)는 반격에도 듣는다 (실제 기록 6번)
             if pl[P_BLK] == 0: pl[P_BLEED] += EX[t, X_CBLEED]
             if EX[t, X_CPUSH] and pl[P_HP] > 0: push_player(pl, en, grid, face_towards(e[N_X], e[N_Y], pl[P_X], pl[P_Y], 0))
 
@@ -1411,7 +1416,7 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                 if en[i, N_ON] and en[i, N_DODGE] < 0: continue
                 if CT[c, C_WALL] == 1 or c == THROW or c == THROW_UP: en[i, N_F] = (d + 2) % 4; en[i, N_ARMED] = 2      # wall_takedown과 throw는 적을 나를 보게 돌려세운다 (실제 기록)
                 t = CT[c, C_THROW]
-                if t and t != 8: throw_enemy(pl, en, grid, i, d, t, buf); moved = True
+                if t and t != 8: throw_enemy(pl, en, grid, i, d, t, buf); moved = moved or t != 5      # human_shield는 내가 움직이지 않아 적이 따라 돌지 않는다 (실제 기록)
                 if en[i, N_ON] and CT[c, C_PUSH]:
                     q = CT[c, C_PDIR]
                     if t == 7: f = (d + 2) % 4       # back_slam: 자리를 바꾼 뒤 반대쪽으로 민다
@@ -1490,7 +1495,7 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                 if near if e[N_ARMED] != 1 else ddx * ddy == 0 or DX[e[N_F]] * ddx + DY[e[N_F]] * ddy <= 0:      # 아직 앞쪽에 비껴 있으면 돌지 않는다 (실제 기록 2번)
                     e[N_F] = face_towards(e[N_X], e[N_Y], pl[P_X], pl[P_Y], e[N_F])
     rearm(pl, en, grid, buf)
-    if tgt >= 1 and not CT[c, C_NOAUTO] and CT[c, C_TYPE] != 4:       # 자동 공격(enemy_push): 내가 범위 안에서 움직이거나 공격하면, 또는 다른 적이 범위로 밀려오면 턴당 한 번 (실제 기록)
+    if tgt >= 1 and not CT[c, C_NOAUTO] and (CT[c, C_TYPE] != 4 or CT[c, C_THROW] == 5):       # human_shield도 부른다 (실제 기록 4번). 자동 공격(enemy_push): 내가 범위 안에서 움직이거나 공격하면, 또는 다른 적이 범위로 밀려오면 턴당 한 번 (실제 기록)
         for k2 in range(no):
             i = order[k2]
             e = en[i]
@@ -1706,7 +1711,7 @@ def encode(pl, en, grid, hand, nh, nd, nc, marks, obj, obst, goal, mask, obs, th
 
 
 # ---------------------------------------------------------------- 목표와 보상
-R_WIN, R_LOSS, R_OBJ, R_DMG, R_KILL, R_HURT, R_STEP, R_TURN, R_HP = 1.0, -1.0, 0.5, 0.008, 0.08, 0.018, 0.002, 0.1, 0.6      # TURN: 턴을 끌면 깎는다. 체력 5.6만큼의 값
+R_WIN, R_LOSS, R_OBJ, R_DMG, R_KILL, R_HURT, R_STEP, R_TURN, R_HP = 1.0, -1.0, 0.1, 0.008, 0.08, 0.025, 0.002, 0.03, 1.5      # 생존 우선: 체력은 다음 전투로 이어지므로 가장 비싸고, 턴 하나는 체력 0.5만큼, 부가 목표는 체력 2만큼의 값
 R_GOAL = 0.03          # Collect 목표 칸에 한 칸 가까워질 때마다
 MAX_TURNS, MAX_STEPS = 25, 200
 

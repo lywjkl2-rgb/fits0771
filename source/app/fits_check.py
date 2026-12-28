@@ -9,6 +9,7 @@ import numpy as np
 
 import fits_sim as F
 from fits_bridge import Observer, sim_to_json
+from fits_deck import DeckScorer
 from play_v3 import MODEL_PATH, ModelPolicy, Player
 
 
@@ -47,6 +48,11 @@ def main():
             wins += done and reward[0] > 0
             if policy.search is None and not F.NO_NUMBA:
                 raise SystemExit("미리 두어 보기가 동작하지 않습니다.")
+    scorer = DeckScorer()
+    names = [F.CARDS[c][0] for c in F.DECKS[0] if c >= 0]
+    offer = {"deck": names, "max_hp": 40, "options": [{"type": "Card", "id": "front_kick_upgrade"}]}
+    if len(scorer.rank(offer, scorer.stages_ahead(""))[0]) != 2:
+        raise SystemExit("카드 추천이 동작하지 않습니다.")
     how = f"미리 두어 보기 없음: {F.NO_NUMBA}" if F.NO_NUMBA else "미리 두어 보기 켜짐"
     print(f"AI 시험 통과 ({how}, 준비 {ready - start:.0f}초, 모의 전투 {fights}판 중 {wins}승, 행동 하나에 {(time.time() - ready) / moves:.2f}초)")
 
