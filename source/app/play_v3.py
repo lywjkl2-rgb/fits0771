@@ -184,7 +184,21 @@ def hurts_informant(observer, action, position):
     F.play_card(*arrays, action // NT, action % NT, dist, np.zeros((12, 2), np.int32))
     left = en[row, F.N_HP] if en[row, F.N_ON] else 0
     dies = left <= en[row, F.N_BLEED] + en[row, F.N_DOT]
-    return bool(dies or share > 0.5 and left < hp)
+    return bool(dies or share > 0.5 and (left < hp or counter_kills(arrays, row)))
+
+
+def counter_kills(arrays, row):
+    """방금 쓴 반격 카드가, 나를 겨눈 정보원이 때릴 때 정보원을 쓰러뜨리는가 (실제 기록: 소총수 정보원이 반격 두 번에 쓰러졌다)."""
+    F = fits_sim
+    pl, en, grid = arrays[:3]
+    target = en[row]
+    reach = {0: 0, 2: 2, 4: 20}.get(int(pl[F.P_CKIND]), 1)
+    gap = abs(pl[F.P_X] - target[F.N_X]) + abs(pl[F.P_Y] - target[F.N_Y])
+    if not pl[F.P_CNT] or target[F.N_ARMED] != 1 or gap > reach or pl[F.P_CKIND] == 4 and gap < 2:
+        return False
+    if not F.hits_friend(pl, en, grid, target[F.N_T], target[F.N_X], target[F.N_Y], target[F.N_F], np.zeros((12, 2), np.int32)):
+        return False
+    return pl[F.P_CDMG] + pl[F.P_CC] * pl[F.P_COMBO] + pl[F.P_DMOD] >= target[F.N_HP] + target[F.N_BLK]
 
 
 class Player:

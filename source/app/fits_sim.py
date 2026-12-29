@@ -61,6 +61,7 @@ EH = np.array([ENEMY_HITS.get(e[0], 1) for e in ENEMIES], np.int32)      # 한 �
 DUPLICATE, BACKUP = ENEMY_ID["ninja_master_duplicate"], ENEMY_ID["enemy_push_spawned"]
 INJ0 = CARD_ID["injury"]
 THROW, THROW_UP = (next(i for i, c in enumerate(CARDS) if c[0] == n) for n in ('throw', 'throw_upgrade'))
+BIGGUY = ENEMY_ID['renegade_big_guy']
 PBOSS, BBOSS, ARMOURED = ENEMY_ID['prisoner_boss'], ENEMY_ID['biker_boss'], ENEMY_ID['ninja_armoured']
 AGENT, GRUNT_R, GRUNT_S = (ENEMY_ID[n] for n in ('renegade_agent', 'renegade_grunt_ranged', 'renegade_grunt_stun'))
 MINOR, ARM, LEG, WINDED, HEMO = (CARD_ID[n] for n in ("minor_injury", "arm_injury", "leg_injury", "injury_winded", "injury_damage"))
@@ -399,7 +400,7 @@ def enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf):
                 elif ET[t, E_PUSH] and not EX[en[j, N_T], X_NOPUSH]:      # 맞고 쓰러진 적도 밀리며 뒤에 있는 쪽에 4 피해를 준다 (실제 기록)
                     if pl[P_X] == x + DX[f] and pl[P_Y] == y + DY[f]: hurt_player(pl, 4, False)
                     else: hurt_enemy(pl, en, enemy_at(en, x + DX[f], y + DY[f]), 4, True)
-    # 반격: 공격받은 뒤에도 붙어 있으면 발동 (kind 2는 2칸, 4는 거리 무관)
+    # 반격: 공격받은 뒤에도 붙어 있으면 발동 (kind 2는 2칸까지, 4는 2칸부터 거리 무관)
     if hit_player and pl[P_HP] > 0 and pl[P_CNT] > 0:
         now = np.array([pl[P_CDMG], pl[P_CC], pl[P_CSTUN], pl[P_CBLEED], pl[P_CDMOD], pl[P_CKIND]])
         for q in range(pl[P_CNT]):                 # 반격 카드마다 자기 효과로 한 번씩 (실제 기록)
@@ -407,7 +408,7 @@ def enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf):
             reach = 2 if c0[5] == 2 else (20 if c0[5] == 4 else 1)
             ddx, ddy = pl[P_X] - e[N_X], pl[P_Y] - e[N_Y]
             if not e[N_ON]: break
-            if abs(ddx) + abs(ddy) > reach: continue
+            if abs(ddx) + abs(ddy) > reach or c0[5] == 4 and abs(ddx) + abs(ddy) < 2: continue      # 단검 반격은 붙어 있는 적에게는 나가지 않는다 (게임 데이터의 MinimumRange, 실제 기록 5번)
             pl[P_DMOD] += c0[4]; pl[P_H + H_DMG] += c0[4]      # 전투가 끝날 때까지 남는다 (실제 기록)
             cd = c0[0] + c0[1] * pl[P_COMBO]
             if cd > 0:
@@ -897,7 +898,7 @@ def begin_turn(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, move, order, d
             e[N_CNTR] = 25 if c4 == 2 else 0
             if c4 == 3: e[N_BOOST] -= 1        # 3연타 8씩 24
             elif c4 == 0 and e[N_AGE] > 0: e[N_BOOST] += 1
-        if u == 5 and e[N_AGE] == 0: e[N_AUTO] = 1
+        if u == 5: e[N_AUTO] = 1
         s = ET[t, E_SUMMON]
         e[N_INTENT] = 1 if s and e[N_AGE] % s == s - 1 else 0
         k = EX[t, X_ALT]
@@ -1504,7 +1505,7 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
         for k2 in range(no):
             i = order[k2]
             e = en[i]
-            if CT[c, C_TYPE] == 3 and c != EMERGENCY and e[N_ON] and (EX[e[N_T], X_STEP] or e[N_T] == AGENT and e[N_AGE] > 0 and e[N_AGE] % 4 == 0) and e[N_STUN] == 0 and e[N_DOWN] == 0:      # 이동 카드에만 반응하고 emergency_move와 전진 공격에는 가만히 있다 (실제 기록)
+            if (CT[c, C_TYPE] == 3 or c == BONUS) and c != EMERGENCY and e[N_ON] and (EX[e[N_T], X_STEP] or e[N_T] == AGENT and e[N_AGE] > 0 and e[N_AGE] % 4 == 0) and e[N_STUN] == 0 and e[N_DOWN] == 0:      # 이동 카드에만 반응하고 emergency_move와 전진 공격에는 가만히 있다 (실제 기록)
                 rearm(pl, en, grid, buf)
                 if ET[e[N_T], E_RANGED] or e[N_T] == AGENT or e[N_T] == ARMOURED: enemy_move(pl, en, grid, rules, i, dist, np.zeros((GS, GS), np.int32), buf, 2 if e[N_T] == ARMOURED else 1)      # ninja_armoured는 자기 차례처럼 두 칸까지 자리를 다시 잡는다 (실제 기록 9번).
                      # renegade_grunt_ranged는 쏠 수 있는 칸을 다시 찾는다 (실제 기록 4번)
@@ -1518,7 +1519,7 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                     e[N_F] = face_towards(e[N_X], e[N_Y], pl[P_X], pl[P_Y], e[N_F])
                     turned[i] = e[N_F] != f0
     rearm(pl, en, grid, buf)
-    if tgt >= 1 and not CT[c, C_NOAUTO] and (CT[c, C_TYPE] != 4 or CT[c, C_THROW] == 5):       # human_shield도 부른다 (실제 기록 4번). 자동 공격(enemy_push): 내가 범위 안에서 움직이거나 공격하면, 또는 다른 적이 범위로 밀려오면 턴당 한 번 (실제 기록)
+    if tgt >= 1 and not CT[c, C_NOAUTO] & 1 and (CT[c, C_TYPE] != 4 or CT[c, C_THROW] == 5 or CT[c, C_NOAUTO] & 4):       # human_shield도 부른다 (실제 기록 4번). 자동 공격(enemy_push): 내가 범위 안에서 움직이거나 공격하면, 또는 다른 적이 범위로 밀려오면 턴당 한 번 (실제 기록)
         for k2 in range(no):
             i = order[k2]
             e = en[i]
@@ -1534,7 +1535,7 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                     for q in range(n):
                         if standing_at(en, buf[q, 0], buf[q, 1]) >= 0: hit = True
                 if hit:
-                    e[N_AUTO] -= 1
+                    if e[N_T] != BIGGUY: e[N_AUTO] -= 1      # renegade_big_guy의 자동 공격은 줄지 않는다 (실제 기록: 한 턴에 20씩 두 번)
                     enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf)
                     rearm(pl, en, grid, buf)
 
@@ -1817,6 +1818,9 @@ T_LV, T_SP, T_LI, T_SI, T_FX, T_RN, T_RW, T_OB, T_SL, T_DEAL = _build_tables()
 STARTER = np.array([CARD_ID[n] for n in ("quick_strike push block wall_takedown front_kick quick_block long_strike dash step slip shift "
                                          "finishing_blow quick_kick counter hammerfist").split()], np.int32)
 EMERGENCY, BONUS, REDRAW = CARD_ID["emergency_move"], CARD_ID["bonus_move"], CARD_ID["redraw_hand"]
+# 자동 공격을 부르는지는 게임 데이터의 TriggersOverwatchAutoAttack을 따른다
+for _n in ('emergency_move', 'emergency_move_upgrade', 'bonus_move', 'close_range', 'close_range_upgrade'): CT[CARD_ID[_n], C_NOAUTO] |= 4
+for _n in ('dynamic_move', 'dynamic_move_upgrade'): CT[CARD_ID[_n], C_NOAUTO] |= 1
 # 시작 덱 6종과 그 덱의 시작 강화 (게임 파일의 값). 강화 -1은 emergency_move, -2는 최대 체력 +8, -3은 전투 중 효과 없음
 _decks = [(STARTER, -1),
           ("quick_slash jumping_stab caltrops hidden_blade scratch counter_stab shove shift Jab snap_strike quick_block front_kick ppp_combo puncture swap heavy_strike", H_FREE),
