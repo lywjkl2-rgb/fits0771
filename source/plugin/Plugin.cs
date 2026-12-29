@@ -44,7 +44,7 @@ namespace FITS_RLBridge
         public Ability Ability;
     }
 
-    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.9.0")]
+    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.9.4")]
     public class Plugin : BasePlugin
     {
         internal static ManualLogSource Logger;
@@ -71,7 +71,7 @@ namespace FITS_RLBridge
         public override void Load()
         {
             Logger = Log;
-            Logger.LogInfo("FITS RL Bridge v0.9.0 loading...");
+            Logger.LogInfo("FITS RL Bridge v0.9.4 loading...");
 
             var harmony = new Harmony("com.fits.rlbridge");
             harmony.PatchAll(typeof(BoardSystemPatch));
@@ -82,13 +82,15 @@ namespace FITS_RLBridge
             harmony.PatchAll(typeof(ScenarioFailedUISystemPatch));
             harmony.PatchAll(typeof(SessionSystemPatch));
             harmony.PatchAll(typeof(OutcomeHooksPatch));
+            try { harmony.PatchAll(typeof(MapSelectPatch)); }
+            catch (Exception ex) { Logger.LogWarning($"Map click guard unavailable: {ex.Message}"); }
             try { harmony.PatchAll(typeof(TileObjectiveVisualsPatch)); }
             catch (Exception ex) { Logger.LogWarning($"Collect objective fix unavailable: {ex.Message}"); }
             try { harmony.PatchAll(typeof(ObjectiveHooksPatch)); }
             catch (Exception ex) { Logger.LogWarning($"Objective hooks unavailable: {ex.Message}"); }
 
             StartHttpServer();
-            Logger.LogInfo("FITS RL Bridge v0.9.0 ready on http://127.0.0.1:8765/");
+            Logger.LogInfo("FITS RL Bridge v0.9.4 ready on http://127.0.0.1:8765/");
         }
 
         private static void StartHttpServer()
@@ -1403,12 +1405,18 @@ namespace FITS_RLBridge
 
         internal static bool InFight => _fightActive;
 
+        // 배속은 전투 중에만 건다. 보상 화면과 지도까지 빨라지면 클릭 한 번이 다음 화면까지 이어져 두 번 눌린다.
+        internal static void HoldSpeed()
+        {
+            if (_targetTimeScale <= 1.01f) return;
+            bool fast = Math.Abs(UnityEngine.Time.timeScale - _targetTimeScale) <= 0.05f;
+            if (_fightActive && !fast) UnityEngine.Time.timeScale = _targetTimeScale;
+            else if (!_fightActive && fast) UnityEngine.Time.timeScale = 1f;
+        }
+
         internal static void OnBoardUpdate(BoardSystem boardSystem)
         {
-            if (_targetTimeScale > 1.01f && Math.Abs(UnityEngine.Time.timeScale - _targetTimeScale) > 0.05f)
-            {
-                UnityEngine.Time.timeScale = _targetTimeScale;
-            }
+            HoldSpeed();
 
             BoardSys = boardSystem;
             TrackFight(boardSystem);
@@ -1610,7 +1618,21 @@ namespace FITS_RLBridge
         public static void Postfix(SessionSystem __instance)
         {
             Plugin.SessionSys = __instance;
+            Plugin.HoldSpeed();
             Overlay.Tick(Plugin.InFight);
+        }
+    }
+
+    // 보상을 고른 클릭이 바로 뒤에 나타난 지도의 스테이지까지 고르지 않게 한다.
+    [HarmonyPatch(typeof(FITS.Map.MapSystem), nameof(FITS.Map.MapSystem.SelectNode))]
+    public static class MapSelectPatch
+    {
+        [HarmonyPrefix]
+        public static bool Prefix(ref FITS.Map.MapSystem.SelectEnumResult __result)
+        {
+            if (!RewardWatch.BlocksMapClick()) return true;
+            __result = FITS.Map.MapSystem.SelectEnumResult.Failed;
+            return false;
         }
     }
 

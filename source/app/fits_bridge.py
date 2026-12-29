@@ -110,7 +110,9 @@ class Observer:
         if pl[F.P_CNT]:
             pl[F.P_CKIND] = 1
             if self.counter and self.counter[0] == (st.get("fight_id"), st["turn"]):
-                pl[list(cf)] = CT[self.counter[1], [F.C_CNT, F.C_CC, F.C_CSTUN, F.C_CBLEED, F.C_CDMOD, F.C_CKIND]]
+                cc = [F.C_CNT, F.C_CC, F.C_CSTUN, F.C_CBLEED, F.C_CDMOD, F.C_CKIND]
+                pl[list(cf)] = CT[self.counter[1], cc]
+                if self.counter[2] >= 0: pl[F.P_C0:F.P_C0 + 6] = CT[self.counter[2], cc]
         if st.get("counter_effect"): pl[list(cf)] = st["counter_effect"]
         pl[F.P_BNEXT] = st.get("damage_mod_next", 0); pl[F.P_RETN] = st.get("retain_cards", 0)
         self.px, self.py = int(pl[F.P_X]) - 1, int(pl[F.P_Y]) - 1
@@ -154,6 +156,10 @@ class Observer:
         """공격한 적은 이번 턴의 회피를 썼다고 적어 둔다"""
         if CT[t, F.C_HITS] and (x, y) in self.at: self.dodged[1].add(self.at[x, y])
 
+    def count(self, key, t):
+        """이번 턴에 낸 반격 카드와 그 앞의 반격 카드를 기억한다"""
+        self.counter = (key, t, self.counter[1] if self.counter and self.counter[0] == key else -1)
+
     def decode(self, a):
         if a == END_TURN:
             return {"type": "end_turn"}
@@ -161,7 +167,7 @@ class Observer:
         dx, dy = (int(v) for v in OFFS[a % NT])
         cmd = {"type": "play", "entry_id": c.get("entry_id"), "hand_index": c.get("hand_index"), "x": self.px + dx, "y": self.py + dy}
         t = int(self.S.hand[0][a // NT])
-        if CT[t, F.C_CKIND]: self.counter = (self.key, t)
+        if CT[t, F.C_CKIND]: self.count(self.key, t)
         self.played(t, cmd["x"], cmd["y"])
         kind = 0 if CT[t, F.C_FORCE] == 1 else 1 if CT[t, F.C_PDIR] == 5 else 2 if CT[t, F.C_THROW] == 5 else -1
         if kind >= 0:                                 # 칸을 하나 더 고르는 카드: 시뮬레이터와 같은 기준으로 고른다

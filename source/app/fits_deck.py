@@ -126,6 +126,7 @@ class RewardAdvisor:
     def __init__(self, env, log, path=MODEL_PATH):
         self.env, self.log = env, log
         self.done, self.last, self.scorer = None, None, None
+        self.fight, self.size, self.cards = None, 0, {}      # 전투에서 본 덱: 장수, {카드 번호: 이름}
         try:
             self.scorer = DeckScorer(path)
         except Exception as error:
@@ -136,6 +137,11 @@ class RewardAdvisor:
         self.last = {"level_id": st.get("level_id"),
                      "enemies": sorted({e["definition_id"] for e in st["entities"] if e.get("definition_id")}),
                      "boss": any(o["type"] == "KillEntity" for o in st.get("objectives", []))}
+        hand = {c["entry_id"]: c["name"] for c in st["hand"] if c["entry_id"] < 100}      # 100번부터는 덱에 없는 임시 카드
+        if st.get("fight_id") != self.fight:
+            self.fight, self.size = st.get("fight_id"), len(hand) + st.get("draw_count", 0) + st.get("discard_count", 0)
+            self.cards = {k: v for k, v in self.cards.items() if k < self.size}
+        self.cards.update({k: v for k, v in hand.items() if k < self.size})
 
     def check(self):
         if self.scorer is None:
@@ -148,6 +154,9 @@ class RewardAdvisor:
             return
         self.done = reward["id"]
         try:
+            if len(reward["deck"]) < self.size:      # 게임에서 덱을 다 읽지 못했으면 전투에서 본 카드로 계산한다
+                print(f"  [알림] 덱 {self.size}장 중 {len(reward['deck'])}장만 읽혀, 전투에서 본 카드 {len(self.cards)}장으로 추천합니다", flush=True)
+                reward = {**reward, "deck": list(self.cards.values())}
             last = self.last if self.last and self.last["level_id"] == reward.get("level_id") else {"level_id": reward.get("level_id")}
             stages = self.scorer.stages_ahead(mission=reward.get("mission", 0), **last)
             ranking, unknown = self.scorer.rank(reward, stages)

@@ -7,7 +7,7 @@ namespace FITS_RLBridge
     // 화면 버튼을 만들다가 게임이 멈추면 표시 파일이 남는다. 그러면 다음 실행부터 이 버전에서는 버튼을 만들지 않아 게임이 켜진다.
     internal static class StartGuard
     {
-        private const string Version = "0.9.0";
+        private const string Version = "0.9.4";
         private static string Mark => Path.Combine(Paths.BepInExRootPath, "cache", "fits_overlay_starting.txt");
 
         internal static bool LastStartFailed()
