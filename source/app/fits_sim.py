@@ -60,10 +60,11 @@ EX = np.array([_more.get(e[0], (0,) * (len(ENEMY_MORE_FIELDS) - 1)) for e in ENE
 EH = np.array([ENEMY_HITS.get(e[0], 1) for e in ENEMIES], np.int32)      # 한 번의 공격에서 때리는 횟수. 표의 dmg는 합계
 DUPLICATE, BACKUP = ENEMY_ID["ninja_master_duplicate"], ENEMY_ID["enemy_push_spawned"]
 INJ0 = CARD_ID["injury"]
+NODODGE = np.array([c[0].removesuffix('_upgrade') in ('wall_takedown', 'ground_punch', 'ground_jump_punch', 'spiked_stamp', 'stomp', 'pounce', 'fend_off') for c in CARDS])      # 회피를 무시하는 공격 (게임 데이터의 넷째 값, wall_takedown은 실제 기록으로 확인)
 THROW, THROW_UP = (next(i for i, c in enumerate(CARDS) if c[0] == n) for n in ('throw', 'throw_upgrade'))
 BIGGUY = ENEMY_ID['renegade_big_guy']
 PBOSS, BBOSS, ARMOURED = ENEMY_ID['prisoner_boss'], ENEMY_ID['biker_boss'], ENEMY_ID['ninja_armoured']
-AGENT, GRUNT_R, GRUNT_S = (ENEMY_ID[n] for n in ('renegade_agent', 'renegade_grunt_ranged', 'renegade_grunt_stun'))
+AGENT, GRUNT_R, GRUNT_S, GBOSS = (ENEMY_ID[n] for n in ('renegade_agent', 'renegade_grunt_ranged', 'renegade_grunt_stun', 'gangster_boss'))
 MINOR, ARM, LEG, WINDED, HEMO = (CARD_ID[n] for n in ("minor_injury", "arm_injury", "leg_injury", "injury_winded", "injury_damage"))
 MELEE_ID = ENEMY_ID["enemy_melee"]
 JAB, JABU, FORCE, SLOWB = (CARD_ID[n] for n in ("jab_temporary", "jab_temporary_upgrade", "force_act", "slow_bleed"))
@@ -392,7 +393,7 @@ def enemy_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf):
         else:
             j = standing_at(en, x, y)                # 쓰러진 적은 맞지 않는다 (실제 기록)
             if j >= 0 and j != i:
-                if en[j, N_DODGE] > 0: en[j, N_DODGE] = 0
+                if en[j, N_DODGE] > 0 and en[j, N_STUN] == 0: en[j, N_DODGE] = 0
                 elif EX[en[j, N_T], X_GAIN]: en[j, N_BOOST] += EX[en[j, N_T], X_GAIN] * EH[t]      # ninja_chonk는 다른 적에게 맞으면 체력은 그대로이고 피해만 커진다 (실제 기록 3번)
                 elif not guarded(en[j], e[N_X], e[N_Y]): hurt_enemy(pl, en, j, dmg, True)
                 if ET[t, E_PUSH] and en[j, N_ON]:
@@ -986,10 +987,16 @@ def card_cost(pl, hand, nh, c):
 
 
 @njit(cache=True)
+def no_down(e):
+    """쓰러뜨릴 수 없는 적인가 (게임 데이터의 CanBeDowned). 요원은 모두 밀기를 준비한 턴에만 TemporaryHeavy로 그렇게 된다 (실제 기록 6번)"""
+    return ET[e[N_T], E_HEAVY] and e[N_T] != GBOSS or e[N_T] == AGENT and e[N_AGE] % 4 == 2
+
+
+@njit(cache=True)
 def next_to_obstacle(grid, x, y, d):
     for k in (0, 1, 3):
         f = (d + k) % 4
-        if grid[y + DY[f], x + DX[f]] != FLOOR:
+        if grid[y + DY[f], x + DX[f]] != FLOOR:      # 추락 칸은 되는 곳(23번)도 안 되는 곳(9번)도 있다. 기록만으로는 구별할 수 없다
             return True
     return False
 
@@ -1062,8 +1069,12 @@ def legal_target(pl, en, grid, rules, c, dx, dy, dist):
         if CT[c, C_ADV] < 0 and not open_tile(pl, en, grid, px - sx, py - sy):
             return False                   # flash_kick: 물러날 칸이 없으면 쓸 수 없다 (게임 코드)
         t = CT[c, C_THROW]
-        if t == 8:                         # rising_knee: 밀리거나 쓰러져서 그 칸이 비어야 한다 (게임 코드)
-            return grid[y + sy, x + sx] == VOID or open_tile(pl, en, grid, x + sx, y + sy) or CT[c, C_DMG] + pl[P_DMOD] >= en[i, N_HP] + en[i, N_BLK]
+        if (c == THROW or c == THROW_UP) and no_down(en[i]): return False      # throw는 쓰러뜨릴 수 없는 적에게 쓸 수 없다 (실제 기록 12번)
+        if t == 8:                         # rising_knee: 밀리거나 쓰러져서 그 칸이 비어야 한다 (게임 코드). 부딪히는 피해 4도 센다 (실제 기록 3번)
+            if en[i, N_DODGE] > 0 and en[i, N_STUN] == 0: return False
+            free = grid[y + sy, x + sx] == VOID or open_tile(pl, en, grid, x + sx, y + sy)
+            if free and EX[en[i, N_T], X_NOPUSH] == 0: return True
+            return (0 if front_guard(pl, en[i]) else CT[c, C_DMG] + pl[P_DMOD]) + (4 if EX[en[i, N_T], X_NOPUSH] == 0 else 0) >= en[i, N_HP] + en[i, N_BLK]
         if t == 2:                         # suplex: 등 뒤로 던진다
             return grid[py - sy, px - sx] == VOID or open_tile(pl, en, grid, px - sx, py - sy)
         if t == 3:                         # tackle: 적의 뒤가 비어야 한다
@@ -1086,10 +1097,7 @@ def legal_target(pl, en, grid, rules, c, dx, dy, dist):
     if kind == 5:                              # vault: 장애물 너머
         return line and m == 2 and grid[py + dy // 2, px + dx // 2] in (WALL, HALF)
     if kind == 3 and abs(dx) == 1 and abs(dy) == 1:   # slip: 붙은 적의 옆
-        if occupied(pl, en, px + dx, py) and grid[py + dy, px] == FLOOR and not occupied(pl, en, px, py + dy):
-            return True
-        if occupied(pl, en, px, py + dy) and grid[py, px + dx] == FLOOR and not occupied(pl, en, px + dx, py):
-            return True
+        return occupied(pl, en, px + dx, py) or occupied(pl, en, px, py + dy)      # 다른 쪽이 벽이나 다른 유닛이어도 된다 (실제 기록 252번)
     return False
 
 
@@ -1126,9 +1134,10 @@ def base_damage(pl, hand, nh, nd, nc, c, combo, energy):
 
 @njit(cache=True)
 def dodges(e):
-    """이번 공격의 피해를 피하는가. 피하면 그 카드가 끝날 때까지 이어진다"""
-    if e[N_DODGE] > 0: e[N_DODGE] = -1
-    return e[N_DODGE] < 0
+    """이번 한 대를 피하는가. 여러 번 때리는 카드는 첫 대만 피하고 (ppp_combo의 실제 기록), 기절한 적은 피하지 못한다 (게임 코드)"""
+    if e[N_DODGE] <= 0 or e[N_STUN] > 0: return False
+    e[N_DODGE] = -1
+    return True
 
 
 @njit(cache=True)
@@ -1171,7 +1180,7 @@ def strike_back(pl, en, grid):
 def hit_enemy(pl, en, i, c, base, count):
     """카드의 공격 효과를 적 하나에 적용한다 (밀치기와 던지기는 따로)"""
     e = en[i]
-    if CT[c, C_HITS] > 0 and dodges(e): return       # 피한 공격은 피해도 효과도 콤보도 없다 (실제 기록)
+    if CT[c, C_HITS] > 0 and not NODODGE[c] and not CT[c, C_DOWN] and dodges(e): return       # 피한 공격은 피해도 효과도 콤보도 없다. 쓰러뜨리는 공격(throw)은 피하지 못한다 (실제 기록 2번, 게임 코드)
     if CT[c, C_DMG] + CT[c, C_DPC] > 0 or CT[c, C_SRC]: e[N_HIT] = max(e[N_HIT], 2 if e[N_BLK] > 0 else 1)
     stopped = False                                  # 방어도가 피해를 모두 막으면 기절하지 않는다 (throat_punch의 실제 기록 4번)
     miss = CT[c, C_WALL] != 1 and front_guard(pl, e)      # 벽에 찧는 wall_takedown은 방패로 막지 못한다 (실제 기록)
@@ -1195,7 +1204,7 @@ def hit_enemy(pl, en, i, c, base, count):
         e[N_BOOST] -= CT[c, C_WEAK]
         e[N_VULN] += CT[c, C_VULN]
         if CT[c, C_NOAUTO] & 2: e[N_BLK] = 0
-        if CT[c, C_DOWN] and not ET[e[N_T], E_HEAVY]: e[N_DOWN] = 1
+        if CT[c, C_DOWN] and not no_down(e): e[N_DOWN] = 1
     elif CT[c, C_KILLE]:
         pl[P_EN] += CT[c, C_KILLE]
 
@@ -1434,7 +1443,7 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                 ex, ey = en[i, N_X], en[i, N_Y]
                 for _ in range(CT[c, C_HITS]):
                     if en[i, N_ON]: hit_enemy(pl, en, i, c, base, True)
-                if en[i, N_ON] and en[i, N_DODGE] < 0: continue
+                if en[i, N_ON] and en[i, N_DODGE] < 0 and CT[c, C_HITS] == 1: continue
                 if CT[c, C_WALL] == 1 or c == THROW or c == THROW_UP: en[i, N_F] = (d + 2) % 4; en[i, N_ARMED] = 2      # wall_takedown과 throw는 적을 나를 보게 돌려세운다 (실제 기록)
                 t = CT[c, C_THROW]
                 if t and t != 8: throw_enemy(pl, en, grid, i, d, t, buf); moved = moved or t != 5      # human_shield는 내가 움직이지 않아 적이 따라 돌지 않는다 (실제 기록)
