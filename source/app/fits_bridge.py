@@ -85,6 +85,8 @@ class Observer:
                 if d is not None and e.get("selected_card") == "ppk_combo": d *= 3
                 r[F.N_DM] = 100
                 if F.EX[t, F.X_CNT]: r[F.N_DM] = min((80, 100, 120, 125, 150, 200), key=lambda m: abs(e["max_hp"] - ET[t, F.E_HP] * m / 100))      # 반격 피해의 배율은 최대 체력으로 짐작한다
+                m = round(100 * e["max_hp"] / ET[t, F.E_HP])      # 방어도 배율도 최대 체력으로 짐작한다. 1.25배인 적 가운데 방어도까지 커지는 것은 간수뿐이다 (실제 기록)
+                r[F.N_BM] = m if m >= 145 or str(e["definition_id"]).startswith("prison") else 100
                 r[F.N_BOOST] = d - F.enemy_damage(r) // F.EH[t] if d is not None else 0
                 r[F.N_ARMED] = int(e["attack_active"]); r[F.N_AUTO] = shots_left(e)      # gangster_rifle은 턴마다 3번
                 r[F.N_INTENT] = {"summon": 1, "done": 2, "support": 3}.get(e.get("intent"), 0)

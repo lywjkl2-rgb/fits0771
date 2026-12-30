@@ -922,6 +922,7 @@ def begin_turn(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, move, order, d
             elif en[order[k], N_STUN] == 0:
                 e = en[order[k]]
                 # 방금 증원으로 나온 적은 움직이지 않고 방향만 돌린다 (실제 기록)
+                if e[N_T] == GBOSS and pl[P_TURN] > 1 and sidestep(pl, en, grid, order[k], dist): continue
                 enemy_move(pl, en, grid, rules, order[k], dist, dist2, buf, 0 if pl[P_TURN] > 1 and e[N_AGE] == 1 else ET[e[N_T], E_MOVE])
     for i in range(MAX_E):       # 뒤에 움직인 적이 앞을 막거나 비킬 수 있어 모두 움직인 뒤에 정한다 (실제 기록)
         e = en[i]
@@ -1137,6 +1138,26 @@ def dodges(e):
     """이번 한 대를 피하는가. 여러 번 때리는 카드는 첫 대만 피하고 (ppp_combo의 실제 기록), 기절한 적은 피하지 못한다 (게임 코드)"""
     if e[N_DODGE] <= 0 or e[N_STUN] > 0: return False
     e[N_DODGE] = -1
+    return True
+
+
+@njit(cache=True)
+def sidestep(pl, en, grid, i, dist):
+    """gangster_boss는 일직선으로 두 칸 떨어져 있으면 자기 차례에 대각선 옆 칸으로 옮긴다 (실제 기록 3번 모두). 빈 칸이 없으면 False"""
+    e = en[i]
+    dx, dy = pl[P_X] - e[N_X], pl[P_Y] - e[N_Y]
+    if dx * dy != 0 or abs(dx) + abs(dy) != 2: return False
+    bfs(pl, en, grid, e[N_X], e[N_Y], dist, False)
+    best, bx, by = -1.0, 0, 0
+    for x in (pl[P_X] - 1, pl[P_X] + 1):
+        for y in (pl[P_Y] - 1, pl[P_Y] + 1):
+            if dist[y, x] <= 2:
+                v = np.random.random()
+                if v > best: best = v; bx = x; by = y
+    if best < 0: return False
+    e[N_X] = bx; e[N_Y] = by
+    if np.random.random() < 0.5: e[N_F] = 1 if pl[P_X] > bx else 3
+    else: e[N_F] = 0 if pl[P_Y] > by else 2
     return True
 
 
@@ -1453,10 +1474,12 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                     elif q == 5: f = pick_dir(pl, en, grid, i, d, 1, buf)       # shove: 좌우 중 하나
                     elif q: f = (f + q) % 4
                     push_enemy(pl, en, grid, i, f, False)
-                elif not en[i, N_ON] and CT[c, C_PUSH] and CT[c, C_PDIR] < 5 and not t:      # 맞고 쓰러진 적도 밀리면서 뒤의 적에게 4 피해를 준다 (실제 기록)
+                elif not en[i, N_ON] and CT[c, C_PUSH] and CT[c, C_PDIR] < 5 and (not t or t == 8):      # 맞고 쓰러진 적도 밀리면서 뒤의 적에게 4 피해를 준다 (실제 기록)
                     f = (f + CT[c, C_PDIR]) % 4
                     hurt_enemy(pl, en, enemy_at(en, ex + DX[f], ey + DY[f]), 4, False)
-                if t == 8 and open_tile(pl, en, grid, cx, cy): pl[P_X] = cx; pl[P_Y] = cy; moved = True      # rising_knee
+                if t == 8 and open_tile(pl, en, grid, cx, cy):      # rising_knee. 반격은 내가 따라 들어가기 전에 따지므로 밀려난 적은 반격하지 못한다 (실제 기록)
+                    strike_back(pl, en, grid)
+                    if pl[P_HP] > 0: pl[P_X] = cx; pl[P_Y] = cy; moved = True
                 if force == 2 and en[i, N_ON]:
                     en[i, N_F] = face_towards(en[i, N_X], en[i, N_Y], pl[P_X], pl[P_Y], en[i, N_F])
                     force_attack(pl, en, grid, hand, nh, disc, nc, rules, i, buf)
@@ -1518,6 +1541,10 @@ def play_card(pl, en, grid, hand, nh, draw, nd, disc, nc, rules, slot, k, dist, 
                 rearm(pl, en, grid, buf)
                 if ET[e[N_T], E_RANGED] or e[N_T] == AGENT or e[N_T] == ARMOURED: enemy_move(pl, en, grid, rules, i, dist, np.zeros((GS, GS), np.int32), buf, 2 if e[N_T] == ARMOURED else 1)      # ninja_armoured는 자기 차례처럼 두 칸까지 자리를 다시 잡는다 (실제 기록 9번).
                      # renegade_grunt_ranged는 쏠 수 있는 칸을 다시 찾는다 (실제 기록 4번)
+                elif e[N_T] == GBOSS:                # 두 칸까지 움직여 때릴 수 있는 칸을 찾고, 없거나 이미 때릴 수 있으면 제자리에서 돈다 (실제 기록 8번)
+                    bx, by = e[N_X], e[N_Y]
+                    enemy_move(pl, en, grid, rules, i, dist, np.zeros((GS, GS), np.int32), buf, 2)
+                    if not hits_friend(pl, en, grid, e[N_T], e[N_X], e[N_Y], e[N_F], buf): e[N_X] = bx; e[N_Y] = by; e[N_F] = face_towards(bx, by, pl[P_X], pl[P_Y], e[N_F])
                 else: follow(pl, en, grid, i, dist)
                 e[N_ARMED] = 1 if e[N_INTENT] == 0 and hits_friend(pl, en, grid, e[N_T], e[N_X], e[N_Y], e[N_F], buf) else 0
             if e[N_ON] and ET[e[N_T], E_TRACK] and e[N_STUN] == 0 and e[N_DOWN] == 0:

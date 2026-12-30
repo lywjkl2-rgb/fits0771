@@ -12,7 +12,7 @@ namespace FITS_RLBridge
 {
     internal static class Overlay
     {
-        private const int KeyAi = 0x77, KeyLog = 0x78, MouseLeft = 0x01;      // F8, F9
+        private const int KeyAi = 0x77, KeyLog = 0x78, KeyPilot = 0x76, MouseLeft = 0x01;      // F8, F9, F7
         private const float ButtonW = 168, ButtonH = 40, Gap = 8, Right = 14, Top = 262;      // 1080p 기준 크기
         private const float LogW = 620, LogH = 300;
         private const int LogRows = 13, LogColumns = 74;
@@ -23,10 +23,10 @@ namespace FITS_RLBridge
         private static Color _red, _gray, _orange, _dark;
 
         private static GameObject _root, _logPanel, _advicePanel;
-        private static Image _aiBack;
-        private static Text _aiText, _logButtonText, _logText, _adviceText;
-        private static Rect _aiRect, _logRect;
-        private static int _width, _height, _revision = -1, _errors, _shade = -1;
+        private static Image _aiBack, _pilotBack;
+        private static Text _aiText, _logButtonText, _pilotText, _logText, _adviceText;
+        private static Rect _aiRect, _logRect, _pilotRect;
+        private static int _width, _height, _revision = -1, _errors, _shade = -1, _pilotShade = -1;
         private static bool _showLog, _failedShown;
         private static readonly Dictionary<int, bool> _held = new();
         private static readonly uint _pid = (uint)Environment.ProcessId;
@@ -35,10 +35,11 @@ namespace FITS_RLBridge
 
         internal static void Tick(bool fighting)
         {
-            // 두 곳에서 불리므로 한 프레임에 한 번만 한다. 게임이 뜨는 동안에는 아무것도 하지 않고, 첫 전투가 시작된 뒤에 버튼을 만든다.
+            // 두 곳에서 불리므로 한 프레임에 한 번만 한다. 게임이 뜨는 동안에는 아무것도 하지 않고, 판이 시작된 뒤(지도나 첫 전투)에 버튼을 만든다.
             int frame = Time.frameCount;
-            if (frame == _frame || !_started && !fighting) return;
+            if (frame == _frame) return;
             _frame = frame;
+            if (!_started && !fighting && !RunPilot.InRun()) return;
             _started = true;
             if (++_ticks == 1) _off = StartGuard.LastStartFailed();
             if (_ticks == 60 && !_off) StartGuard.Begin();
@@ -57,7 +58,7 @@ namespace FITS_RLBridge
                     if (_errors == 5) Plugin.Logger.LogError("화면 버튼을 만들지 못했습니다. F8 키로 AI를 켜고 끌 수 있습니다.");
                 }
             }
-            if (!_off && _ticks >= 60) RewardWatch.Tick(fighting);
+            if (!_off && _ticks >= 60) { RewardWatch.Tick(fighting); RunPilot.Tick(fighting); }
             try { ReadInput(); }
             catch (Exception e) { if (_held.TryAdd(-1, true)) Plugin.Logger.LogWarning($"Overlay input: {e}"); }
         }
@@ -91,6 +92,10 @@ namespace FITS_RLBridge
             y -= (ButtonH + Gap) * k;
             _logRect = new Rect(x, y, ButtonW * k, ButtonH * k);
             _logButtonText = Label(Box("Log", _logRect, _gray, true).gameObject, font, 18 * k, TextAnchor.MiddleCenter, 0);
+            y -= (ButtonH + Gap) * k;
+            _pilotRect = new Rect(x, y, ButtonW * k, ButtonH * k);
+            _pilotBack = Box("Pilot", _pilotRect, _gray, true);
+            _pilotText = Label(_pilotBack.gameObject, font, 18 * k, TextAnchor.MiddleCenter, 0);
 
             var panel = Box("Panel", new Rect(x - (Gap + LogW) * k, _aiRect.y + _aiRect.height - LogH * k, LogW * k, LogH * k), _dark, false);
             _logPanel = panel.gameObject;
@@ -98,7 +103,7 @@ namespace FITS_RLBridge
             y -= (AdviceH + Gap) * k;
             _advicePanel = Box("Advice", new Rect(_width - (Right + AdviceW) * k, y, AdviceW * k, AdviceH * k), _dark, false).gameObject;
             _adviceText = Label(_advicePanel, font, 20 * k, TextAnchor.UpperLeft, 12 * k);
-            _revision = _shade = -1;
+            _revision = _shade = _pilotShade = -1;
             Plugin.Logger.LogInfo($"화면 버튼 준비됨 ({_width}x{_height})");
         }
 
@@ -151,6 +156,10 @@ namespace FITS_RLBridge
             int shade = !on ? 0 : ready ? 1 : 2;
             if (_shade != shade) _aiBack.color = shade == 0 ? _gray : shade == 1 ? _red : _orange;
             _shade = shade;
+            int pilot = RunPilot.On ? 1 : 0;
+            Set(_pilotText, pilot == 1 ? "자동 진행 끄기 (F7)" : "끝까지 자동 (F7)");
+            if (_pilotShade != pilot) _pilotBack.color = pilot == 1 ? _red : _gray;
+            _pilotShade = pilot;
             Set(_logButtonText, _showLog ? "기록 숨기기 (F9)" : "기록 보기 (F9)");
             if (_logPanel.activeSelf != _showLog) _logPanel.SetActive(_showLog);
             string advice = RewardWatch.Text;
@@ -187,8 +196,8 @@ namespace FITS_RLBridge
         // ------------------------------------------------------------------ 입력
         private static void ReadInput()
         {
-            bool ai = Pressed(KeyAi), log = Pressed(KeyLog), click = Pressed(MouseLeft);
-            if (!ai && !log && !click) return;
+            bool ai = Pressed(KeyAi), log = Pressed(KeyLog), pilot = Pressed(KeyPilot), click = Pressed(MouseLeft);
+            if (!ai && !log && !pilot && !click) return;
             var window = GetForegroundWindow();
             GetWindowThreadProcessId(window, out uint pid);
             if (pid != _pid) return;
@@ -196,8 +205,10 @@ namespace FITS_RLBridge
             {
                 ai |= Inside(_aiRect, p);
                 log |= Inside(_logRect, p);
+                pilot |= Inside(_pilotRect, p);
             }
             if (ai) AiRunner.Toggle();
+            if (pilot) RunPilot.Toggle();
             if (log) _showLog = !_showLog;
         }
 

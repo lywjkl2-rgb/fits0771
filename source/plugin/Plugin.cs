@@ -44,7 +44,7 @@ namespace FITS_RLBridge
         public Ability Ability;
     }
 
-    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.9.4")]
+    [BepInPlugin("com.fits.rlbridge", "FITS RL Bridge", "0.9.8")]
     public class Plugin : BasePlugin
     {
         internal static ManualLogSource Logger;
@@ -71,7 +71,7 @@ namespace FITS_RLBridge
         public override void Load()
         {
             Logger = Log;
-            Logger.LogInfo("FITS RL Bridge v0.9.4 loading...");
+            Logger.LogInfo("FITS RL Bridge v0.9.8 loading...");
 
             var harmony = new Harmony("com.fits.rlbridge");
             harmony.PatchAll(typeof(BoardSystemPatch));
@@ -90,7 +90,7 @@ namespace FITS_RLBridge
             catch (Exception ex) { Logger.LogWarning($"Objective hooks unavailable: {ex.Message}"); }
 
             StartHttpServer();
-            Logger.LogInfo("FITS RL Bridge v0.9.4 ready on http://127.0.0.1:8765/");
+            Logger.LogInfo("FITS RL Bridge v0.9.8 ready on http://127.0.0.1:8765/");
         }
 
         private static void StartHttpServer()
@@ -138,8 +138,9 @@ namespace FITS_RLBridge
                         // play_v3.py --follow asks here whether the in-game button is on.
                         if (q["ready"] == "1") AiRunner.Ready = true;
                         if (q["on"] == "0" && AiRunner.On) AiRunner.Off("AI가 꺼졌습니다.");
+                        if (q["pilot"] == "0") RunPilot.Stop(q["why"] ?? "");
                         long age = Environment.TickCount64 - _lastUpdateTick;
-                        responseBody = $"{{\"ok\":true,\"on\":{(AiRunner.On ? "true" : "false")},\"age_ms\":{age}}}";
+                        responseBody = $"{{\"ok\":true,\"on\":{(AiRunner.On ? "true" : "false")},\"pilot\":{(RunPilot.On ? "true" : "false")},\"age_ms\":{age}}}";
                     }
                     else if (path == "/action/end_turn")
                     {
@@ -196,6 +197,14 @@ namespace FITS_RLBridge
                     else if (path == "/reward/advice" && int.TryParse(q["id"], out int rewardId))
                     {
                         responseBody = RewardWatch.SetAdvice(rewardId, q["text"]) ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"closed\"}";
+                    }
+                    else if (path == "/pilot")
+                    {
+                        responseBody = RunPilot.Json;         // the screen outside fights: map, event, shop, ...
+                    }
+                    else if (path == "/pilot/act")
+                    {
+                        responseBody = RunPilot.Order(q["rev"], q["do"] ?? "", q["i"]);
                     }
                     else if (path == "/last_result")
                     {
@@ -1630,7 +1639,7 @@ namespace FITS_RLBridge
         [HarmonyPrefix]
         public static bool Prefix(ref FITS.Map.MapSystem.SelectEnumResult __result)
         {
-            if (!RewardWatch.BlocksMapClick()) return true;
+            if (RunPilot.On || !RewardWatch.BlocksMapClick()) return true;
             __result = FITS.Map.MapSystem.SelectEnumResult.Failed;
             return false;
         }

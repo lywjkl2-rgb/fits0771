@@ -17,6 +17,7 @@ import numpy as np
 import fits_sim
 from fits_bridge import CARD_ID, Observer
 from fits_deck import RewardAdvisor
+from fits_run import RunPilot
 from fits_env import FightsInTightSpacesEnv
 from fits_sim import END_TURN, HAND, NT, OFFS
 
@@ -366,6 +367,7 @@ def follow(player, attempts_per_fight=5, limit=None):
     """게임 화면의 버튼이 켜져 있는 동안, 전투가 시작되면 플레이하고 이기면 다음 전투를 기다린다. 게임이 꺼지면 끝난다."""
     env = player.env
     advisor = RewardAdvisor(env, player.log)
+    pilot = RunPilot(env, player.log, advisor.scorer)
     count = {"win": 0, "loss": 0}
     finished, retry, tries, waiting, on, lost = 0, False, 0, False, False, 0
 
@@ -390,6 +392,10 @@ def follow(player, attempts_per_fight=5, limit=None):
             fighting = (st.get("status") == "in_combat" and state["age_ms"] < 2000 and fight > finished
                         and st.get("is_player_turn") and seen and seen["hp"] > 0 and enemies)
             if not fighting and not retry:
+                if state.get("pilot"):      # "끝까지 자동": 지도, 이벤트, 상점, 보상도 AI가 고른다
+                    pilot.step()
+                    time.sleep(0.3)
+                    continue
                 if not waiting:
                     print("전투를 기다립니다. 전투가 시작되면 AI가 움직입니다.", flush=True)
                 waiting = True
