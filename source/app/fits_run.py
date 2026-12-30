@@ -14,7 +14,8 @@ FIGHTS_PER_ACT = 7
 # 덱 점수 모델은 미리 두어 보지 않는 AI로 학습해 실제보다 비관적이다. 실제 전투 71판(승 68)에 맞춘 값은 1.5와 0.27인데, 생존이 먼저라 조금 비관적으로 둔다.
 LOGIT_SHIFT, LOSS_SHARE = 1.0, 0.4
 POINT = 0.005            # 점수 1점이 전투 한 판의 값에 주는 변화
-MONEY = 0.025            # 돈 1의 값 (점). 상점에서 강화 한 번(60 정도)이 2~3점
+MONEY = 0.025            # 돈이 없을 때 돈 1의 값 (점). 상점에서 강화 한 번(60 정도)이 2~3점
+SPEND_PER_ACT = 350      # 막 하나에서 상점과 의무실에 쓸 만한 돈. 남은 막에서 쓸 돈보다 많이 가지고 있으면 돈의 값은 0에 가까워진다
 SIDE_GOAL = 0.6          # 부가목표를 이룰 가능성
 DEATH = -30.0
 MIN_GAIN = 0.004         # 이보다 이득이 작으면 돈을 쓰지 않는다
@@ -194,11 +195,12 @@ class Plan:
     def fight(self, stage, state):
         """(이길 가능성의 로그, 잃을 체력)"""
         rows = self.table[stage]
-        x = max(1.0, min(self.GRID, self.GRID * state.hp / state.max_hp))
+        full = self.state.max_hp      # 표는 지금의 최대 체력으로 만들었다. 최대 체력이 늘어도 잃는 체력은 그대로다
+        x = max(1.0, min(self.GRID, self.GRID * state.hp / full))
         a = int(x) - 1
         b, t = min(a + 1, self.GRID - 1), x - int(x)
         p = rows[a][0] * (1 - t) + rows[b][0] * t
-        return p, (rows[a][1] * (1 - t) + rows[b][1] * t) * state.max_hp
+        return p, (rows[a][1] * (1 - t) + rows[b][1] * t) * full
 
     def _hp_price(self):
         """지금 체력 1의 값: 앞으로 만날 전투 셋의 이길 가능성에 주는 변화"""
@@ -277,21 +279,30 @@ class Plan:
 
     # ---------------------------------------------------------------- 상점과 이벤트의 어림값
     def prepare_shop(self):
-        """지금 덱으로 다음 상점에서 할 만한 일: [(점수, 값)]. 강화 두 번(둘째는 두 배 값)과 제거 한 번"""
+        """지금 덱으로 앞으로의 상점 셋에서 할 만한 일: 상점마다 [(점수, 값)]. 강화 세 번(두 배, 세 배 값)과 제거 두 번(60, 120)"""
         names = [n for n in dict.fromkeys(self.deck_names) if n + "_upgrade" in self.s.card]
         cost = dict(zip(self.deck_names, self.now.get("upgrade_costs") or []))
-        ups = sorted(zip(self.upgrade_points([(n, n + "_upgrade") for n in names]), names), reverse=True)[:2]
-        items = [(p, (cost.get(n) or 60) * (k + 1)) for k, (p, n) in enumerate(ups)]
-        if len(self.deck_names) > self.now.get("min_cards", 12):
-            items.append((max(self.remove_points(list(dict.fromkeys(self.deck_names)))), 60))
-        self.shop = sorted((i for i in items if i[0] > 0.3), key=lambda i: -i[0] / i[1])
+        ups = sorted(zip(self.upgrade_points([(n, n + "_upgrade") for n in names]), names), reverse=True)[:9]
+        room = max(0, len(self.deck_names) - self.now.get("min_cards", 12))
+        cuts = sorted(self.remove_points(list(dict.fromkeys(self.deck_names))), reverse=True)[:min(6, room)] if room else []
+        self.shop = []
+        for v in range(3):
+            items = [(p, (cost.get(n) or 60) * (k + 1)) for k, (p, n) in enumerate(ups[3 * v:3 * v + 3])]
+            items += [(p, 60 * (k + 1)) for k, p in enumerate(cuts[2 * v:2 * v + 2])]
+            self.shop.append(sorted((i for i in items if i[0] > 0.3), key=lambda i: -i[0] / i[1]))
         self.event_value = self._events()
+
+    def money_points(self, money):
+        """이번 막이 끝난 뒤까지 남길 돈의 값 (점). 다음 막들에서 쓸 수 있는 만큼만 값이 있고, 마지막 막에는 상점이 없다."""
+        most = SPEND_PER_ACT * self.acts_left
+        return MONEY * most * (1 - math.exp(-money / most)) if most else 0.0
 
     def buy(self, state, visits, share=1.0):
         points, money = 0.0, state.money
-        for p, cost in self.shop[2 * visits:2 * visits + 3]:
-            if cost * share <= money:
-                money -= cost * share
+        for p, cost in self.shop[visits] if visits < len(self.shop) else ():
+            cost *= share
+            if cost <= money and p > self.money_points(money) - self.money_points(money - cost):
+                money -= cost
                 points += p
         if money >= 90:      # 쓸 만한 카드가 있으면 한 장
             money, points = money - 70, points + 1.0
@@ -302,8 +313,11 @@ class Plan:
         while state.max_hp - state.hp >= 8 and state.money >= cost * share:
             state = state.plus(hp=15, money=-cost * share)
             cost += 40
-        if state.money >= 130:
-            state = state.plus(money=-100, points=5.0)
+        # 의무실에서 파는 능력은 지금까지 한 번도 나온 적이 없어 셈에 넣지 않는다
+        cost = 65 * share
+        while cost <= state.money and 4 * MAX_HP > self.money_points(state.money) - self.money_points(state.money - cost):
+            state = state.plus(max_hp=4, money=-cost, points=4 * MAX_HP)
+            cost += 65 * share
         return state
 
     def effect(self, kind, param, name):
@@ -374,7 +388,7 @@ class Plan:
             total = weight = 0.0
             for w, parts in decision:
                 after, other = self._apply(state, parts)
-                v = DEATH if after.hp <= 0 else (after.hp - state.hp) * self.hp_price + self.k * (after.points - state.points + MONEY * (after.money - state.money)) + other
+                v = DEATH if after.hp <= 0 else (after.hp - state.hp) * self.hp_price + self.k * (after.points - state.points + self.money_points(after.money) - self.money_points(state.money)) + other
                 total, weight = total + w * v, weight + w
             best = max(best, total / weight if weight else 0.0)
         return best
@@ -386,7 +400,7 @@ class Plan:
     # ---------------------------------------------------------------- 길
     def after(self, state, stage=None):
         """이번 막이 끝난 뒤의 값: 다음 막 앞쪽 전투들과 남은 돈, 쌓은 점수"""
-        value = self.k * (state.points + MONEY * state.money)
+        value = self.k * (state.points + self.money_points(state.money))
         stages = [i for i in self.next_act[:4] if i in self.table]
         if stages:
             value += 3 * sum(self.fight(i, state)[0] for i in stages) / len(stages)
@@ -539,7 +553,7 @@ def at_medical(plan, now):
             gain += 100
         options.append((gain, "heal", -1, f"체력을 회복합니다 ({s.hp}/{s.max_hp}, {now['heal_cost']})"))
     if now["max_cost"] <= s.money:
-        options.append((worth(plan, MAX_HP * now["max"], now["max_cost"], hp=now["max"]), "max", -1, f"최대 체력을 올립니다 ({now['max_cost']})"))
+        options.append((worth(plan, MAX_HP * now["max"], now["max_cost"], max_hp=now["max"]), "max", -1, f"최대 체력을 올립니다 ({now['max_cost']})"))
     hurt = [n for n in plan.owned if n in INJURIES]
     if hurt and now["injury_cost"] <= s.money:
         options.append((worth(plan, -min(plan.enhancement_points(hurt)), now["injury_cost"]), "injury", -1, f"부상을 치료하러 갑니다 ({now['injury_cost']})"))
@@ -573,8 +587,9 @@ def at_remove(plan, now):
 
 
 def at_enhancement_remove(plan, now):
-    ids = [o["id"] for o in now["offers"]]
-    return [(-p, "pick", o["i"], f"자리가 없어 버릴 능력: {o['id']} ({p:+.1f}점)") for o, p in zip(now["offers"], plan.enhancement_points(ids))]
+    offers = [o for o in now["offers"] if o["id"] not in INJURIES]      # 부상은 여기서 버릴 수 없다 (게임 규칙)
+    ids = [o["id"] for o in offers]
+    return [(-p, "pick", o["i"], f"자리가 없어 버릴 능력: {o['id']} ({p:+.1f}점)") for o, p in zip(offers, plan.enhancement_points(ids))]
 
 
 def at_injury_remove(plan, now):
@@ -590,7 +605,7 @@ def at_add_card(plan, now):
 def at_reward(plan, now):
     cards = [o for o in now["options"] if o["type"] == "Card"]
     others = [o for o in now["options"] if o["type"] == "Enhancement"]
-    skip = ("skip_for_currency" in plan.owned) * 20 * MONEY + ("skip_for_health" in plan.owned) * 5 * plan.hp_price / plan.k
+    skip = ("skip_for_currency" in plan.owned) * (plan.money_points(plan.state.money + 20) - plan.money_points(plan.state.money)) + ("skip_for_health" in plan.owned) * 5 * plan.hp_price / plan.k
     options = [(skip, "leave", -1, "보상을 고르지 않습니다 (모두 덱에 도움이 되지 않음)")] if now["skip"] else []
     better = "apprenticeship" in plan.owned
     ids = [o["id"] + "_upgrade" if better and o["id"] + "_upgrade" in plan.s.card else o["id"] for o in cards]
@@ -602,6 +617,35 @@ def at_reward(plan, now):
 
 SCREENS = {"Map": at_map, "Event": at_event, "Shop": at_shop, "Medical": at_medical, "CardUpgrade": at_upgrade, "CardRemove": at_remove,
            "EnhancementRemove": at_enhancement_remove, "InjuryRemove": at_injury_remove, "AddCard": at_add_card, "ScenarioReward": at_reward}
+
+# 누르기 전에 게임 화면에 흰 테두리와 함께 보여 줄 말과 시간(밀리초). {}에는 게임 화면에 적힌 이름이 들어간다.
+LONG, SHORT = 1600, 700      # LONG은 "최근 선택" 목록에도 남는다
+SAY = {("Shop", "buy"): ("AI 구매: {}", LONG), ("Shop", "upgrade"): ("AI 선택: 카드 강화하러 가기", SHORT), ("Shop", "remove"): ("AI 선택: 카드 제거하러 가기", SHORT),
+       ("CardUpgrade", "pick"): ("AI 강화: {}", LONG), ("CardUpgrade", "confirm"): ("AI 강화: {}", SHORT), ("CardRemove", "pick"): ("AI 제거: {}", LONG),
+       ("EnhancementRemove", "pick"): ("AI가 버리는 능력: {}", LONG), ("InjuryRemove", "pick"): ("AI 치료: {}", LONG), ("AddCard", "pick"): ("AI 선택 카드: {}", LONG),
+       ("Medical", "heal"): ("AI 선택: 체력 회복", LONG), ("Medical", "max"): ("AI 선택: 최대 체력 늘리기", LONG), ("Medical", "injury"): ("AI 선택: 부상 치료하러 가기", SHORT),
+       ("Medical", "buy"): ("AI 구매 능력: {}", LONG), ("MissionSelect", "pick"): ("AI 선택: {}", LONG), ("ScenarioReward", "leave"): ("AI 선택: 보상 받지 않기", LONG),
+       ("AddCard", "leave"): ("AI 선택: 카드 받지 않기", LONG), ("ScenarioReward", "yes"): ("AI 선택: 겹치는 능력 바꾸기", LONG), ("ScenarioReward", "no"): ("AI 선택: 능력 그대로 두기", LONG)}
+
+
+def caption(now, what, index, text):
+    """(화면에 보여 줄 말, 이름을 못 읽을 때 쓸 이름, 보여 줄 시간). 보여 줄 것이 없으면 시간이 0."""
+    screen = now["screen"]
+    if screen == "Map":
+        return f"AI 선택: {text.split(' (')[0]}", "", SHORT
+    if screen == "Event" and what == "choose":
+        return f"AI 선택: {index + 1}번", "", LONG
+    say, ms = SAY.get((screen, what), ("", 0))
+    items = next((now[k] for k in ("cards", "offers", "options") if now.get(k)), [])
+    item = next((o for o in items if o.get("i") == index), {})
+    if screen == "ScenarioReward" and what == "pick":
+        say, ms = "AI 선택 능력: {}" if item.get("type") == "Enhancement" else "AI 선택 카드: {}", LONG
+    if screen == "Medical" and what == "buy":
+        item = next((o for o in now["offers"] if o["i"] == index), {})
+    points = text.rpartition("점")[0].rpartition("(")[2].rpartition(" ")[2] if "점" in text and ms == LONG else ""
+    return say + (f" ({points}점)" if points else ""), str(item.get("id") or item.get("gang") or ""), ms
+
+
 ENDS = {"SessionComplete": "마지막 보스까지 깼습니다!", "SessionFailed": "판이 끝났습니다.", "SessionStats": "판이 끝났습니다."}
 
 
@@ -655,7 +699,11 @@ class RunPilot:
         if self.count > MAX_SAME_SCREEN:
             self.stop("같은 화면에서 나아가지 못합니다. 이 화면은 직접 골라 주세요.")
             return
-        answer = self.env._get(f"/pilot/act?rev={got['rev']}&do={what}&i={index}")
+        try:
+            say, name, ms = caption(now, what, index, text)
+        except Exception:      # 보여 줄 말을 못 만들어도 고르는 일은 그대로 한다
+            say, name, ms = "", "", 0
+        answer = self.env._get(f"/pilot/act?rev={got['rev']}&do={what}&i={index}&ms={ms}&" + urllib.parse.urlencode({"text": say, "name": name}))
         if not answer.get("ok"):      # 그사이 화면이 바뀌었다. 다음에 다시 읽는다
             return
         self.tried[(key, (what, index))] = self.tried.get((key, (what, index)), 0) + 1

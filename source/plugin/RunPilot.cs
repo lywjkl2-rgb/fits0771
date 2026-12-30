@@ -25,6 +25,13 @@ namespace FITS_RLBridge
 
         private static readonly object _gate = new();
         private static string _json = Closed, _order, _result = "{}";
+        // 누르기 전에 잠깐 보여 줄 말. {} 자리에는 화면에 적힌 카드나 능력의 이름이 들어간다.
+        private static string _say = "", _name = "";
+        private static int _sayMs;
+        private static string _shown;          // 보여 주고 있는, 곧 누를 것
+        private static long _showEnd;
+        private static bool _scrolled;
+        private static UISystem.State _shownOn;
         private static int _rev, _orderRev, _errors;
         private static long _asked = -AskedMs, _since, _pressed, _entered;
         private static volatile bool _on;
@@ -55,12 +62,15 @@ namespace FITS_RLBridge
         // ------------------------------------------------------------------ 웹 요청 스레드. 게임 값은 만지지 않는다.
         internal static string Json { get { lock (_gate) { _asked = Environment.TickCount64; return _json; } } }
 
-        internal static string Order(string rev, string what, string index)
+        internal static string Order(string rev, string what, string index, string say = "", string name = "", string ms = "0")
         {
             lock (_gate)
             {
                 if (!int.TryParse(rev, out int r) || r != _rev) return "{\"ok\":false,\"error\":\"changed\"}";
-                if (_order != null) return "{\"ok\":false,\"error\":\"busy\"}";
+                if (_order != null || _shown != null) return "{\"ok\":false,\"error\":\"busy\"}";
+                _say = say;
+                _name = name;
+                _sayMs = int.TryParse(ms, out int t) ? Math.Clamp(t, 0, 5000) : 0;
                 _order = $"{what}:{(int.TryParse(index, out int i) ? i : -1)}";
                 _orderRev = r;
                 return "{\"ok\":true}";
@@ -95,11 +105,18 @@ namespace FITS_RLBridge
                 asked = Environment.TickCount64 - _asked < AskedMs;
                 if (_order != null) { order = _order; _order = null; }
             }
+            if (_shown != null && (!_on || _errors >= MaxErrors || fighting)) Hide();
             if (_errors >= MaxErrors || !_on && !asked) return;
-            if (order == null && ++_frame % ReadEvery != 0) return;
+            if (order == null && _shown == null && ++_frame % ReadEvery != 0) return;
             try
             {
                 if (!Find()) return;
+                if (order != null && _sayMs > 0 && _on && _orderRev == _rev && !Moving && !PopUp()) { Show(order); order = null; }
+                if (_shown != null)
+                {
+                    order = Shown();
+                    if (order == null) { if (++_frame % ReadEvery == 0) Read(fighting); return; }
+                }
                 if (order != null) Do(order);
                 if (_on) PressThrough();
                 Read(fighting);
@@ -108,6 +125,7 @@ namespace FITS_RLBridge
             catch (Exception e)
             {
                 _errors++;
+                if (_shown != null) Hide();
                 lock (_gate) { _json = Closed; if (order != null) _result = Result(order, false, e.GetType().Name); }
                 Plugin.Logger.LogWarning($"RunPilot: {e}");
                 if (_errors >= MaxErrors) Stop("게임 화면을 읽지 못했습니다. 여기부터는 직접 골라 주세요.");
@@ -177,7 +195,7 @@ namespace FITS_RLBridge
             long now = Environment.TickCount64;
             if (body != _key || moving) { _key = body; _since = now; }
             bool map = state == UISystem.State.Map;
-            bool ready = !moving && !popup && !fighting && now - _since >= (map && _view == null ? NoCameraMs : SettleMs);
+            bool ready = _shown == null && !moving && !popup && !fighting && now - _since >= (map && _view == null ? NoCameraMs : SettleMs);
             // 칸을 골랐는데도 지도에 그대로 서 있으면 조용히 기다리지 않고 알린다
             if (!map || !MapInView) _entered = 0;
             else if (_on && _entered != 0 && now - _entered > StuckMs)
@@ -218,6 +236,7 @@ namespace FITS_RLBridge
                 {
                     Run(d);
                     var c = _ui.medicalUISystem.medicalUIController;
+                    d["slots"] = Slots(c);
                     d["heal_cost"] = c.GetHealthCost();
                     d["heal"] = c.GetHealAmount();
                     d["can_heal"] = c.CanHeal();
@@ -537,16 +556,48 @@ namespace FITS_RLBridge
                     IntPtr picker = _ui.cardUpgradeUISystem.cardUpgradeUIPickerController.Pointer;
                     IntPtr data = Items(picker, 136, UpgradeSize, out int count);
                     if (i < 0 || i >= count || ((byte*)data)[i * UpgradeSize + 20] == 0) return "no card";
-                    Buffer.MemoryCopy((byte*)data + i * UpgradeSize, (byte*)picker + 172, UpgradeSize, UpgradeSize);      // Output.UpgradeDataToShow
+                    // 고르는 화면은 프레임마다 마우스를 다시 읽어 Output을 덮어쓴다. 그래서 값만 적어 두면 사라진다.
+                    // 카드를 눌렀을 때 게임(CardUpgradeUISystem.UpdateSystem)이 이어서 하는 일을 그대로 한다.
+                    byte* card = (byte*)data + i * UpgradeSize;
+                    Buffer.MemoryCopy(card, (byte*)picker + 172, UpgradeSize, UpgradeSize);      // Output.UpgradeDataToShow
+                    _ui.cardUpgradeUISystem.cardUpgradeFocusUIController.SetupForUpgradeData(*(CardUpgradePickerUIController.UpgradeData*)card);
+                    ((byte*)picker)[172 + 20] = 0;      // 이미 처리한 선택
+                    _ui.cardUpgradeUISystem.SetState(CardUpgradeUISystem.State.FocusCard);
                     return "";
                 }
                 case "CardUpgrade.confirm": _ui.cardUpgradeUISystem.cardUpgradeFocusUIController.Upgrade(); return "";
                 case "CardUpgrade.back": _ui.cardUpgradeUISystem.cardUpgradeFocusUIController.Back(); return "";
                 case "CardUpgrade.leave": _ui.cardUpgradeUISystem.cardUpgradeUIPickerController.Cancel(); return "";
-                case "CardRemove.pick": *(int*)(_ui.cardRemoveUISystem.cardRemoveUIPickerController.Pointer + 176) = i; return "";      // Output.CardDeckIndexToRemove
+                case "CardRemove.pick":
+                {
+                    IntPtr picker = _ui.cardRemoveUISystem.cardRemoveUIPickerController.Pointer;
+                    if (CardSlot(picker, i) < 0) return "no card";
+                    *(int*)(picker + 176) = i;       // Output.CardDeckIndexToRemove
+                    _ui.cardRemoveUISystem.RemoveCard();      // 값을 치르고, 덱에서 빼고, 화면을 닫는다
+                    *(int*)(picker + 176) = -1;
+                    return "";
+                }
                 case "CardRemove.leave": _ui.cardRemoveUISystem.cardRemoveUIPickerController.Cancel(); return "";
-                case "EnhancementRemove.pick": _ui.enhancementRemoveUISystem.enhancementtRemoveUIPickerController.enhancementArray[i].ButtonPressed(); return "";
-                case "InjuryRemove.pick": _ui.injuryRemoveUISystem.injurytRemoveUIPickerController.enhancementArray[i].ButtonPressed(); return "";
+                case "EnhancementRemove.pick":
+                {
+                    var c = _ui.enhancementRemoveUISystem.enhancementtRemoveUIPickerController;
+                    string id = c.enhancementArray[i].enhancementData?.ID;
+                    if (string.IsNullOrEmpty(id)) return "no enhancement";
+                    c.OnEnhancementSelected(id, i);
+                    _ui.enhancementRemoveUISystem.RemoveEnhancement();
+                    c.OnEnhancementSelected("", i);
+                    return "";
+                }
+                case "InjuryRemove.pick":
+                {
+                    var c = _ui.injuryRemoveUISystem.injurytRemoveUIPickerController;
+                    string id = c.enhancementArray[i].enhancementData?.ID;
+                    if (string.IsNullOrEmpty(id)) return "no injury";
+                    c.OnEnhancementSelected(id, i);
+                    _ui.injuryRemoveUISystem.RemoveEnhancement();
+                    c.OnEnhancementSelected("", i);
+                    return "";
+                }
                 case "InjuryRemove.leave": _ui.injuryRemoveUISystem.injurytRemoveUIPickerController.Cancel(); return "";
                 case "AddCard.pick": _ui.addCardUISystem.addCardUIController.addCardButtons[i].Selected(); return "";
                 case "AddCard.leave": _ui.addCardUISystem.addCardUIController.Cancel(); return "";
@@ -557,6 +608,156 @@ namespace FITS_RLBridge
                 case "MissionSelect.pick": _ui.missionSelectUISystem.missionSelectController.buttons[i].ButtonPressed(); return "";
             }
             return "unknown";
+        }
+
+        // 덱의 deck번째 카드가 제거 화면의 몇 번째 칸에 있는지
+        private static int CardSlot(IntPtr picker, int deck)
+        {
+            IntPtr data = Items(picker, 152, RemoveSize, out int count);
+            for (int k = 0; k < count; k++)
+            {
+                byte* p = (byte*)data + k * RemoveSize;
+                if (p[8] != 0 && *(int*)(p + 4) == deck) return k;
+            }
+            return -1;
+        }
+
+        // 의무실의 능력 칸이 기록에 늘 비어 있어, 실제로 없는 것인지 못 읽는 것인지 가리기 위해 남기는 값
+        private static List<object> Slots(MedicalUIController c)
+        {
+            var list = new List<object>();
+            var node = _map?.CurrentMapData?.MapNodes;
+            int here = Plugin.SessionSys.CurrentSession.LastNodeIndex;
+            var sold = node != null && here >= 0 && here < node.Length ? node[here].MedicalEnhancementsLookupIndexes : null;
+            for (int k = 0; sold != null && k < sold.Length; k++) list.Add(sold[k]);
+            var buttons = c.enhancementButtons;
+            for (int k = 0; buttons != null && k < buttons.Length; k++) list.Add(buttons[k] == null ? "none" : buttons[k].gameObject.activeSelf ? "on" : "off");
+            return list;
+        }
+
+        // ------------------------------------------------------------------ 누르기 전에 무엇을 고르는지 보여 주기
+        private static void Show(string order)
+        {
+            _shown = order;
+            _shownOn = _ui.CurrentState;
+            _showEnd = Environment.TickCount64 + _sayMs;
+            _scrolled = false;
+            string title = "";
+            try { title = Title(Target(order)); } catch (Exception e) { Plugin.Logger.LogWarning($"RunPilot title {order}: {e.Message}"); }
+            string text = _say.Replace("{}", string.IsNullOrWhiteSpace(title) ? _name : System.Text.RegularExpressions.Regex.Replace(title, "<[^>]*>|\\s+", m => m.Value[0] == '<' ? "" : " ").Trim());
+            Overlay.Pick(text, _sayMs >= 1000);
+        }
+
+        private static void Hide()
+        {
+            _shown = null;
+            Overlay.Pick(null);
+        }
+
+        // 보여 주는 시간이 끝나면 누를 것을, 아직이면 null을 돌려준다. 화면이 바뀌면 그만둔다.
+        private static string Shown()
+        {
+            if (_ui.CurrentState != _shownOn) { Hide(); return null; }
+            if (Environment.TickCount64 >= _showEnd) { string order = _shown; Hide(); return order; }
+            try { Overlay.Frame(Around(Target(_shown))); }
+            catch (Exception e)
+            {
+                Overlay.Frame(null);      // 테두리를 못 그려도 고르는 일은 그대로 한다
+                if (!_scrolled) Plugin.Logger.LogWarning($"RunPilot frame {_shown}: {e}");
+                _scrolled = true;
+            }
+            return null;
+        }
+
+        // 곧 누를 것의 게임 화면 속 물체. 없으면 null.
+        private static UnityEngine.Component Target(string order)
+        {
+            int cut = order.LastIndexOf(':'), i = int.Parse(order[(cut + 1)..]);
+            switch ($"{_ui.CurrentState}.{order[..cut]}")
+            {
+                case "Map.node": return _visuals.MapNodes[i];
+                case "Shop.buy": return _ui.shopUISystem.shopUIController.shopCardButtons[i].Card;
+                case "Shop.remove": return _ui.shopUISystem.shopUIController.removeCardButton;
+                case "Medical.heal": return _ui.medicalUISystem.medicalUIController.healButton;
+                case "Medical.max": return _ui.medicalUISystem.medicalUIController.maxHealthButton;
+                case "Medical.injury": return _ui.medicalUISystem.medicalUIController.removeInjuryButton;
+                case "Medical.buy": return _ui.medicalUISystem.medicalUIController.enhancementButtons[i];
+                case "Event.choose": return _ui.eventUISystem.eventUIController.buttons[i];
+                case "CardUpgrade.pick": return _ui.cardUpgradeUISystem.cardUpgradeUIPickerController.cardArray[i].UpgradeCardButton.Card;
+                case "CardUpgrade.confirm": return _ui.cardUpgradeUISystem.cardUpgradeFocusUIController.upgradeCard;
+                case "CardRemove.pick":
+                {
+                    var c = _ui.cardRemoveUISystem.cardRemoveUIPickerController;
+                    int k = CardSlot(c.Pointer, i);
+                    return k < 0 ? null : c.cardArray[k].Card;
+                }
+                case "EnhancementRemove.pick": return _ui.enhancementRemoveUISystem.enhancementtRemoveUIPickerController.enhancementArray[i];
+                case "InjuryRemove.pick": return _ui.injuryRemoveUISystem.injurytRemoveUIPickerController.enhancementArray[i];
+                case "AddCard.pick": return _ui.addCardUISystem.addCardUIController.addCardButtons[i].Card;
+                case "ScenarioReward.pick":
+                {
+                    var buttons = _ui.scenarioRewardUISystem.scenarioRewardController.rewardButtons;
+                    for (int k = 0; k < buttons.Length; k++)
+                        if (buttons[k] != null && buttons[k].gameObject.activeInHierarchy && buttons[k].dataIndex == i) return buttons[k];
+                    return null;
+                }
+                case "ScenarioReward.leave": return _ui.scenarioRewardUISystem.scenarioRewardController.skipButton?.transform;
+                case "MissionSelect.pick": return _ui.missionSelectUISystem.missionSelectController.buttons[i];
+            }
+            return null;
+        }
+
+        // 게임 화면에 적힌 이름 (한글 패치가 있으면 한글)
+        private static string Title(UnityEngine.Component c)
+        {
+            if (c == null) return "";
+            var card = c.TryCast<Card>();
+            if (card != null) return card.cardTitle?.text;
+            var enhancement = c.TryCast<EnhancementButton>();
+            if (enhancement != null) return enhancement.enhancementTitle?.text;
+            var mission = c.TryCast<MissionSelectButton>();
+            return mission != null ? mission.NameText?.text : "";
+        }
+
+        // 물체를 둘러싸는 화면 좌표의 네모 (왼쪽 아래가 0, 0)
+        private static UnityEngine.Rect? Around(UnityEngine.Component c)
+        {
+            if (c == null || !c.gameObject.activeInHierarchy) return null;
+            float k = UnityEngine.Screen.height / 1080f;
+            if (c.TryCast<MapNode>() != null)
+            {
+                var camera = _view?.GameCamera ?? UnityEngine.Camera.main;
+                if (camera == null) return null;
+                var p = camera.WorldToScreenPoint(c.transform.position);
+                return new UnityEngine.Rect(p.x - 95 * k, p.y - 80 * k, 190 * k, 160 * k);
+            }
+            var rect = c.TryCast<Card>()?.RectTransform ?? c.TryCast<EnhancementButton>()?.RectTransform ?? c.TryCast<MissionSelectButton>()?.extendedCollider ?? c.transform.TryCast<UnityEngine.RectTransform>();
+            if (rect == null) return null;
+            var parent = c.GetComponentInParent(Il2CppType.Of<UnityEngine.Canvas>())?.TryCast<UnityEngine.Canvas>()?.rootCanvas;
+            var view = parent == null || parent.renderMode == UnityEngine.RenderMode.ScreenSpaceOverlay ? null : parent.worldCamera ?? UnityEngine.Camera.main;
+            var r = rect.rect;
+            float left = float.MaxValue, bottom = float.MaxValue, right = float.MinValue, top = float.MinValue;
+            for (int n = 0; n < 4; n++)
+            {
+                var p = rect.TransformPoint(new UnityEngine.Vector3(r.x + ((n & 1) == 0 ? 0 : r.width), r.y + ((n & 2) == 0 ? 0 : r.height), 0));
+                if (view != null) p = view.WorldToScreenPoint(p);
+                left = Math.Min(left, p.x); right = Math.Max(right, p.x); bottom = Math.Min(bottom, p.y); top = Math.Max(top, p.y);
+            }
+            // 카드가 많아 화면 밖에 있으면 한 번 끌어온다
+            if ((bottom + top) / 2 < 0 || (bottom + top) / 2 > UnityEngine.Screen.height)
+            {
+                if (!_scrolled) Scroll(rect);
+                _scrolled = true;
+                return null;
+            }
+            float w = Math.Max(right - left, 60 * k), h = Math.Max(top - bottom, 40 * k), pad = 8 * k;
+            return new UnityEngine.Rect((left + right - w) / 2 - pad, (bottom + top - h) / 2 - pad, w + 2 * pad, h + 2 * pad);
+        }
+
+        private static void Scroll(UnityEngine.RectTransform card)
+        {
+            if (_ui.CurrentState == UISystem.State.CardUpgrade) _ui.cardUpgradeUISystem.cardUpgradeUIPickerController.ScrollReposition(card);
+            else if (_ui.CurrentState == UISystem.State.CardRemove) _ui.cardRemoveUISystem.cardRemoveUIPickerController.ScrollReposition(card);
         }
     }
 }

@@ -17,6 +17,8 @@ namespace FITS_RLBridge
         private const float LogW = 620, LogH = 300;
         private const int LogRows = 13, LogColumns = 74;
         private const float AdviceW = 330, AdviceH = 190;
+        private const float PickW = 560, PickH = 46, FrameLine = 5, PastW = 470, PastLine = 25;
+        private const int PastRows = 6;
 
         // 유니티 값(Color 등)을 정적 필드의 초깃값으로 만들면 안 된다. 이 클래스를 처음 건드린 것이 다른 스레드면
         // 그 스레드에서 게임 함수가 불려 게임이 멈출 수 있다. 유니티는 Tick(게임의 주 스레드)에서만 쓴다.
@@ -28,6 +30,15 @@ namespace FITS_RLBridge
         private static Rect _aiRect, _logRect, _pilotRect;
         private static int _width, _height, _revision = -1, _errors, _shade = -1, _pilotShade = -1;
         private static bool _showLog, _failedShown;
+        // AI가 고르는 것: 흰 테두리(위, 아래, 왼쪽, 오른쪽), 그 옆의 설명, 오른쪽 아래의 지난 선택
+        private static readonly RectTransform[] _lines = new RectTransform[4];
+        private static GameObject _pickPanel, _pastPanel;
+        private static Text _pickText, _pastText;
+        private static string _pick, _past = "";
+        private static Rect? _around;
+        private static float _k = 1;
+        private static bool _pickFailed;
+        private static readonly List<string> _picks = new();
         private static readonly Dictionary<int, bool> _held = new();
         private static readonly uint _pid = (uint)Environment.ProcessId;
         private static int _ticks, _frame = -1;
@@ -50,6 +61,15 @@ namespace FITS_RLBridge
                 {
                     if (_root == null || _width != Screen.width || _height != Screen.height) Build();
                     Refresh();
+                    if (!_pickFailed)
+                    {
+                        try { RefreshPick(fighting); }
+                        catch (Exception e)      // 고른 것을 보여 주지 못해도 버튼과 자동 진행은 그대로 쓴다
+                        {
+                            _pickFailed = true;
+                            Plugin.Logger.LogWarning($"Overlay pick: {e}");
+                        }
+                    }
                 }
                 catch (Exception e)
                 {
@@ -103,6 +123,19 @@ namespace FITS_RLBridge
             y -= (AdviceH + Gap) * k;
             _advicePanel = Box("Advice", new Rect(_width - (Right + AdviceW) * k, y, AdviceW * k, AdviceH * k), _dark, false).gameObject;
             _adviceText = Label(_advicePanel, font, 20 * k, TextAnchor.UpperLeft, 12 * k);
+            _k = k;
+            for (int n = 0; n < 4; n++)
+            {
+                _lines[n] = Box("Pick" + n, new Rect(0, 0, 1, 1), Color.white, false).gameObject.GetComponent(Il2CppType.Of<RectTransform>()).Cast<RectTransform>();
+                _lines[n].gameObject.SetActive(false);
+            }
+            _pickPanel = Framed("PickText", new Rect(0, 0, PickW * k, PickH * k), 3 * k);
+            _pickText = Label(_pickPanel, font, 20 * k, TextAnchor.MiddleCenter, 0);
+            _pastPanel = Framed("Past", new Rect(_width - (Right + PastW) * k, 14 * k, PastW * k, ((PastRows + 1) * PastLine + 16) * k), 2 * k);
+            _pastText = Label(_pastPanel, font, 17 * k, TextAnchor.UpperLeft, 10 * k);
+            _pickPanel.SetActive(false);
+            _pastPanel.SetActive(false);
+            _past = "";
             _revision = _shade = _pilotShade = -1;
             Plugin.Logger.LogInfo($"화면 버튼 준비됨 ({_width}x{_height})");
         }
@@ -143,6 +176,78 @@ namespace FITS_RLBridge
             text.verticalOverflow = VerticalWrapMode.Overflow;
             text.text = "";
             return text;
+        }
+
+        // 게임의 흑백 화면에 맞춘, 흰 테두리를 두른 검은 상자
+        private static GameObject Framed(string name, Rect r, float line)
+        {
+            var go = Box(name, r, Color.white, false).gameObject;
+            var inner = new GameObject("Back");
+            var t = Add<RectTransform>(inner);
+            t.SetParent(go.transform, false);
+            t.anchorMin = Vector2.zero;
+            t.anchorMax = Vector2.one;
+            t.offsetMin = new Vector2(line, line);
+            t.offsetMax = new Vector2(-line, -line);
+            var image = Add<Image>(inner);
+            image.color = new Color(0.04f, 0.04f, 0.04f, 1);
+            image.raycastTarget = false;
+            return go;
+        }
+
+        // 지금 고르는 것의 설명. null이면 지운다. keep이면 지난 선택에도 남긴다.
+        internal static void Pick(string text, bool keep = false)
+        {
+            _pick = text;
+            _around = null;
+            if (string.IsNullOrEmpty(text) || !keep) return;
+            _picks.Add(text);
+            if (_picks.Count > PastRows) _picks.RemoveAt(0);
+        }
+
+        // 고르는 물체를 둘러쌀 네모. null이면 설명만 보인다.
+        internal static void Frame(Rect? r) => _around = r;
+
+        private static void RefreshPick(bool fighting)
+        {
+            bool on = !string.IsNullOrEmpty(_pick), framed = on && _around != null;
+            float line = FrameLine * _k;
+            for (int n = 0; n < 4; n++)
+                if (_lines[n].gameObject.activeSelf != framed) _lines[n].gameObject.SetActive(framed);
+            if (_pickPanel.activeSelf != on) _pickPanel.SetActive(on);
+            float w = PickW * _k, h = PickH * _k, x = (_width - w) / 2, y = 0.16f * _height;
+            if (framed)
+            {
+                var r = _around.Value;
+                float left = Math.Clamp(r.x, line, _width - 3 * line), right = Math.Clamp(r.x + r.width, left + 2 * line, _width - line);
+                float bottom = Math.Clamp(r.y, line, _height - 3 * line), top = Math.Clamp(r.y + r.height, bottom + 2 * line, _height - line);
+                Place(_lines[0], left - line, top, right - left + 2 * line, line);
+                Place(_lines[1], left - line, bottom - line, right - left + 2 * line, line);
+                Place(_lines[2], left - line, bottom - line, line, top - bottom + 2 * line);
+                Place(_lines[3], right, bottom - line, line, top - bottom + 2 * line);
+                x = Math.Clamp((left + right - w) / 2, 10 * _k, _width - w - 10 * _k);
+                y = bottom - h - 14 * _k;
+                if (y < 10 * _k) y = top + 14 * _k;
+                if (y > _height - h - 10 * _k) y = bottom + 14 * _k;
+            }
+            if (on)
+            {
+                Set(_pickText, _pick);
+                Place(_pickPanel.GetComponent(Il2CppType.Of<RectTransform>()).Cast<RectTransform>(), x, y, w, h);
+            }
+            bool past = RunPilot.On && !fighting && _picks.Count > 0;
+            if (_pastPanel.activeSelf != past) _pastPanel.SetActive(past);
+            if (!past) return;
+            var rows = Wrap(_picks, 50, PastRows);
+            if (rows == _past) return;
+            _past = rows;
+            Set(_pastText, "AI의 최근 선택\n" + rows);
+        }
+
+        private static void Place(RectTransform t, float x, float y, float w, float h)
+        {
+            t.anchoredPosition = new Vector2(x, y);
+            t.sizeDelta = new Vector2(w, h);
         }
 
         private static void Set(Text label, string text) { if (label.text != text) label.text = text; }

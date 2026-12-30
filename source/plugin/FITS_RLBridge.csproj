@@ -18,6 +18,7 @@
     <Reference Include="$(GameDir)/BepInEx/interop/UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="$(GameDir)/BepInEx/interop/UnityEngine.UI.dll" Private="false" />
     <Reference Include="$(GameDir)/BepInEx/interop/UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="$(GameDir)/BepInEx/interop/Unity.TextMeshPro.dll" Private="false" />
     <Reference Include="$(GameDir)/BepInEx/interop/UnityEngine.TextRenderingModule.dll" Private="false" />
   </ItemGroup>
 </Project>
