@@ -82,7 +82,7 @@ class Observer:
                     if c is not None: self.born[2][e["index"]] = st["turn"] - c      # N_AGE는 아래에서 이 값으로 정한다
                     r[F.N_CNTR] = 25 * any(x["type"] == "Counter" for x in e.get("statuses") or [])
                 d = e.get("damage")                   # 여러 번 때리는 적은 한 대의 피해가 온다 (게임 코드)
-                if d is not None and e.get("selected_card") == "ppk_combo": d *= 3
+                if d is not None and e.get("selected_card") == "ppk_combo": d = round(3 * d)
                 r[F.N_DM] = 100
                 if F.EX[t, F.X_CNT]: r[F.N_DM] = min((80, 100, 120, 125, 150, 200), key=lambda m: abs(e["max_hp"] - ET[t, F.E_HP] * m / 100))      # 반격 피해의 배율은 최대 체력으로 짐작한다
                 m = round(100 * e["max_hp"] / ET[t, F.E_HP])      # 방어도 배율도 최대 체력으로 짐작한다. 1.25배인 적 가운데 방어도까지 커지는 것은 간수뿐이다 (실제 기록)
@@ -199,6 +199,9 @@ def sim_to_json(S, mask, n=0):
                              max_hp=I(e[F.N_MHP]), block=I(e[F.N_BLK]), stun=I(e[F.N_STUN]), downed=bool(e[F.N_DOWN]), bleeding=I(e[F.N_BLEED]), damage_per_turn=I(e[F.N_DOT]), vulnerable=I(e[F.N_VULN]), facing=names[e[F.N_F]], damage=I(F.enemy_damage(e) // F.EH[e[F.N_T]]),
                              attack_active=bool(e[F.N_ARMED] == 1), auto_attacks_left=I(e[F.N_AUTO]), intent=("attack", "summon", "done", "support")[e[F.N_INTENT]],
                              isolate_target=bool(e[F.N_ISO]), statuses=[dict(type="Dodge", turns=1, uses=1, value=0)] * int(e[F.N_DODGE] > 0) + [dict(type="Counter", turns=1, uses=0, value=0)] * int(e[F.N_CNTR] > 0)))
+            if e[F.N_T] == F.AGENT and e[F.N_AGE] > 0:      # 요원은 이번 턴의 카드로 4턴 주기를 안다
+                ents[-1]["selected_card"] = card = ("ppk_combo", "ai_renegade_attack", "ai_push_all", "ai_renegade_spawn")[e[F.N_AGE] % 4]
+                if card == "ppk_combo": ents[-1]["damage"] = I(F.enemy_damage(e)) / 3
     nh = I(S.nh[n, 0])
     hand = []
     for s in range(nh):

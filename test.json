@@ -1,7 +1,7 @@
 {
  "FITS_RLBridge": {
-  "version": "0.9.9",
-  "url": "https://raw.githubusercontent.com/lywjkl2-rgb/fits0771/main/packages/FITS_RLBridge_v0.9.9_model515M.zip",
-  "sha256": "abd9f7b51ec08a3feb17f8a204aa41100bae30294af7371aa42d0ed739ae69c1"
+  "version": "0.9.10",
+  "url": "https://raw.githubusercontent.com/lywjkl2-rgb/fits0771/main/packages/FITS_RLBridge_v0.9.10_model515M.zip",
+  "sha256": "8e731f3329f5380620be533ed55a8c2f89f00bdf6eb992d50234ec18fa3cda19"
  }
 }

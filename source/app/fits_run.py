@@ -605,7 +605,7 @@ def at_add_card(plan, now):
 def at_reward(plan, now):
     cards = [o for o in now["options"] if o["type"] == "Card"]
     others = [o for o in now["options"] if o["type"] == "Enhancement"]
-    skip = ("skip_for_currency" in plan.owned) * (plan.money_points(plan.state.money + 20) - plan.money_points(plan.state.money)) + ("skip_for_health" in plan.owned) * 5 * plan.hp_price / plan.k
+    skip = ("skip_for_currency" in plan.owned) * (plan.money_points(plan.state.money + 20) - plan.money_points(plan.state.money)) + ("skip_for_health" in plan.owned) * min(5, plan.state.max_hp - plan.state.hp) * plan.hp_price / plan.k
     options = [(skip, "leave", -1, "보상을 고르지 않습니다 (모두 덱에 도움이 되지 않음)")] if now["skip"] else []
     better = "apprenticeship" in plan.owned
     ids = [o["id"] + "_upgrade" if better and o["id"] + "_upgrade" in plan.s.card else o["id"] for o in cards]
